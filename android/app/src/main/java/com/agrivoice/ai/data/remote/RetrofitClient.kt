@@ -23,6 +23,15 @@ class ApiClientProvider(private val prefsStore: UserPreferencesStore) {
             if (trimmed.startsWith("https://")) return true
             return isDebugBuild && trimmed.startsWith("http://")
         }
+
+        fun isPlaceholderBackendUrl(url: String): Boolean {
+            val lower = url.trim().lowercase()
+            return lower.isBlank() ||
+                lower.contains("example.com") ||
+                lower.contains("example.org") ||
+                lower.contains("example.net") ||
+                lower.contains("api.agrivoice.example")
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,6 +89,9 @@ class ApiClientProvider(private val prefsStore: UserPreferencesStore) {
         val normalized = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
         if (!isAllowedEndpointUrl(normalized, BuildConfig.DEBUG)) {
             throw IllegalStateException("Production builds require an HTTPS backend URL.")
+        }
+        if (!BuildConfig.DEBUG && isPlaceholderBackendUrl(normalized)) {
+            throw IllegalStateException("Backend URL is still set to placeholder ($normalized). Configure your deployed HTTPS server URL in Profile & Settings.")
         }
         baseUrlRef.set(normalized)
 

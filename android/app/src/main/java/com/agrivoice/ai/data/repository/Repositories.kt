@@ -516,6 +516,7 @@ interface CropDoctorGateway {
     ): DataOutcome<CropDoctorResponseDto>
 
     suspend fun getHistory(): DataOutcome<List<CropDoctorResponseDto>>
+    suspend fun deleteRecord(analysisId: Long): DataOutcome<Boolean> = DataOutcome.Success(true)
 }
 
 class CropDoctorRepository(
@@ -566,6 +567,18 @@ class CropDoctorRepository(
                 return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
             }
             DataOutcome.Success(apiProvider.service().getCropDoctorHistory())
+        } catch (e: Exception) {
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
+        }
+    }
+
+    override suspend fun deleteRecord(analysisId: Long): DataOutcome<Boolean> {
+        return try {
+            if (!authGateway.ensureAuthenticated()) {
+                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
+            }
+            apiProvider.service().deleteCropDoctorRecord(analysisId)
+            DataOutcome.Success(true)
         } catch (e: Exception) {
             DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }

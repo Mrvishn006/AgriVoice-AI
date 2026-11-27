@@ -186,3 +186,55 @@ def test_assistant_greetings_paddy_water_empty_and_crop_context(client, auth_hea
     crop_body = r_crop.json()
     assert "tomato" in crop_body["answer_text"].lower() or "drainage" in crop_body["answer_text"].lower()
 
+
+def test_ai_providers_diagnostics_failover_and_voice_synthesize(client, auth_headers, monkeypatch):
+    r_diag = client.get("/api/v1/assistant/providers", headers=auth_headers)
+    assert r_diag.status_code == 200
+    diag = r_diag.json()
+    assert "active_text_provider" in diag
+    assert "any_live_ai_configured" in diag
+
+    r_tts_unconf = client.post(
+        "/api/v1/voice/synthesize",
+        headers=auth_headers,
+        json={"text": "Namaskaram farmer", "language_code": "te"},
+    )
+    assert r_tts_unconf.status_code == 200
+    tts_body = r_tts_unconf.json()
+    assert tts_body["is_available"] is False
+    assert tts_body["provider_used"] == "on_device_recommended"
+
+    # Simulate multi-provider failover: Gemini fails -> OpenAI succeeds
+    from app.core.config import get_settings
+    from app.providers.ai_provider import ConfigurableAIProvider
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "fake-gemini-key")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "fake-openai-key")
+    monkeypatch.setattr(settings, "AI_PROVIDER", "auto")
+
+    async def fail_gemini(self, system_prompt, user_prompt, fallback_intent="general"):
+        raise RuntimeError("Simulated Gemini outage")
+
+    async def ok_openai(self, system_prompt, user_prompt, fallback_intent="general"):
+        return {
+            "answer_text": "OpenAI failover answered your paddy query.",
+            "intent": "irrigation",
+            "follow_up_questions": ["What stage is the paddy?"],
+            "confidence_note": "Failover live response.",
+        }
+
+    monkeypatch.setattr(ConfigurableAIProvider, "_call_gemini_text", fail_gemini)
+    monkeypatch.setattr(ConfigurableAIProvider, "_call_openai_text", ok_openai)
+    ai_rate_limiter.reset()
+    r_failover = client.post(
+        "/api/v1/assistant/ask",
+        headers=auth_headers,
+        json={"question": "How much water does paddy need?", "language_code": "en"},
+    )
+    assert r_failover.status_code == 200
+    fb = r_failover.json()
+    assert fb["is_live_ai"] is True
+    assert fb["provider_used"] == "openai"
+    assert "failover" in fb["answer_text"].lower()
+

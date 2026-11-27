@@ -273,3 +273,72 @@ def test_mandi_prices_clearly_mark_demo_and_unavailable(client, auth_headers):
     )
     assert r_empty.status_code == 200
     assert r_empty.json()["items"] == []
+
+
+def test_mandi_live_agmarknet_parsing_and_auth_error_handling(client, auth_headers, monkeypatch):
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "DATA_GOV_API_KEY", "sample-invalid-or-test-key")
+
+    mode = {"status": 403}
+
+    class _MandiClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            if mode["status"] == 403:
+                return _MockResponse(403, {"message": "Invalid key"})
+            return _MockResponse(
+                200,
+                {
+                    "records": [
+                        {
+                            "commodity": "Cotton",
+                            "variety": "MCU-5",
+                            "market": "Warangal",
+                            "district": "Warangal",
+                            "state": "Telangana",
+                            "min_price": "6,800",
+                            "max_price": "7450",
+                            "modal_price": "7150",
+                            "arrival_date": "27/11/2026",
+                        },
+                        {
+                            "commodity": "BrokenRow",
+                            "min_price": "NR",
+                            "max_price": "-",
+                            "modal_price": "",
+                        },
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _MandiClient)
+    r_auth = client.get("/api/v1/mandi/prices", headers=auth_headers, params={"commodity": "Cotton"})
+    assert r_auth.status_code == 200
+    b_auth = r_auth.json()
+    assert b_auth["is_live"] is False
+    assert b_auth["is_demo"] is False
+    assert "401/403" in b_auth["notice"]
+
+    mode["status"] = 200
+    r_live = client.get(
+        "/api/v1/mandi/prices",
+        headers=auth_headers,
+        params={"commodity": "Cotton", "state": "Telangana", "market": "Warangal"},
+    )
+    assert r_live.status_code == 200
+    b_live = r_live.json()
+    assert b_live["is_live"] is True
+    assert b_live["is_demo"] is False
+    assert len(b_live["items"]) == 1
+    assert b_live["items"][0]["min_price_inr"] == 6800.0
+    assert b_live["items"][0]["modal_price_inr"] == 7150.0

@@ -1,9 +1,10 @@
 import io
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -134,8 +135,86 @@ def _safe_triage_fallback(
     )
 
 
+def _sanitize_and_inspect_image(image_bytes: bytes) -> tuple[bytes, str, str, dict[str, Any]]:
+    """
+    Validate raster image integrity, strip EXIF/GPS privacy metadata via RGB re-encoding,
+    and compute objective visual quality & foliage metrics (never fabricating diagnoses).
+    """
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        img.verify()
+
+    with Image.open(io.BytesIO(image_bytes)) as raw_img:
+        fmt = (raw_img.format or "JPEG").upper()
+        oriented = ImageOps.exif_transpose(raw_img)
+        rgb = oriented.convert("RGB")
+        width, height = rgb.size
+        # Downsample thumbnail purely for fast brightness / sharpness / foliage-presence check
+        thumb = rgb.copy()
+        thumb.thumbnail((160, 160))
+        pixel_getter = getattr(thumb, "get_flattened_data", thumb.getdata)
+        pixels = list(pixel_getter())
+        total = max(1, len(pixels))
+        green_count = 0
+        yellow_brown_count = 0
+        for r, g, b in pixels:
+            if g > r + 8 and g > b + 8 and g >= 45:
+                green_count += 1
+            elif r >= 95 and g >= 65 and b <= g * 0.78 and abs(r - g) <= 65:
+                yellow_brown_count += 1
+
+        gray = thumb.convert("L")
+        brightness = float(ImageStat.Stat(gray).mean[0])
+        sharpness = float(ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).stddev[0])
+
+        clean_buf = io.BytesIO()
+        if fmt == "PNG":
+            rgb.save(clean_buf, format="PNG", optimize=True)
+            ext = "png"
+            mime_type = "image/png"
+        else:
+            rgb.save(clean_buf, format="JPEG", quality=88, optimize=True)
+            ext = "jpg"
+            mime_type = "image/jpeg"
+
+    green_pct = round((green_count / total) * 100.0, 1)
+    yellow_pct = round((yellow_brown_count / total) * 100.0, 1)
+
+    warnings: list[str] = []
+    if min(width, height) < 100:
+        warnings.append("Image resolution is very low; capture a closer leaf view if possible.")
+    if brightness < 42.0:
+        warnings.append("Photo is quite dark; shoot in natural daylight without flash glare.")
+    elif brightness > 235.0:
+        warnings.append("Photo appears overexposed; avoid harsh direct reflection on leaves.")
+    if sharpness < 6.0 and max(width, height) >= 200:
+        warnings.append("Leaf edges appear slightly blurry; hold steady and tap to focus on affected tissue.")
+    if green_pct < 3.0 and yellow_pct < 3.0:
+        warnings.append("Minimal plant foliage color detected; ensure crop leaves or stems fill the frame.")
+
+    quality_note = (
+        " ".join(warnings)
+        if warnings
+        else f"Clean EXIF-stripped photo ({width}x{height}, green foliage ~{green_pct}%)."
+    )
+    return (
+        clean_buf.getvalue(),
+        ext,
+        mime_type,
+        {
+            "width": width,
+            "height": height,
+            "brightness": round(brightness, 1),
+            "sharpness": round(sharpness, 1),
+            "green_foliage_pct": green_pct,
+            "yellow_brown_pct": yellow_pct,
+            "quality_warning": " ".join(warnings) if warnings else None,
+            "quality_note": quality_note,
+        },
+    )
+
+
 class CropDoctorService:
-    """Validates uploaded crop images, runs configured vision triage, and logs records."""
+    """Validates uploaded crop images, strips EXIF, runs configured vision/ML triage, and enforces retention."""
 
     def __init__(self) -> None:
         self.settings = get_settings()
@@ -152,6 +231,7 @@ class CropDoctorService:
         symptoms: Optional[str],
         affected_area: Optional[str],
         language_code: str,
+        retain_image: bool = True,
     ) -> dict[str, Any]:
         max_bytes = self.settings.MAX_IMAGE_SIZE_MB * 1024 * 1024
         if not image_bytes:
@@ -159,24 +239,21 @@ class CropDoctorService:
         if len(image_bytes) > max_bytes:
             raise ValueError(f"Image exceeds maximum allowed size of {self.settings.MAX_IMAGE_SIZE_MB} MB.")
 
-        # Verify image integrity with Pillow
         try:
-            with Image.open(io.BytesIO(image_bytes)) as img:
-                img.verify()
-            with Image.open(io.BytesIO(image_bytes)) as img_format_check:
-                fmt = (img_format_check.format or "JPEG").upper()
+            clean_bytes, ext, mime_type, quality_meta = _sanitize_and_inspect_image(image_bytes)
         except (UnidentifiedImageError, Exception) as exc:
             raise ValueError("Invalid image file. Please upload a valid JPEG or PNG crop photograph.") from exc
 
-        ext = "jpg" if fmt == "JPEG" else fmt.lower()
-        mime_type = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
         safe_name = f"user_{user.id}_{uuid.uuid4().hex}.{ext}"
         save_path: Path = self.settings.upload_path / safe_name
-        save_path.write_bytes(image_bytes)
+        stored_path = "[deleted_by_privacy_setting]"
+        if retain_image:
+            save_path.write_bytes(clean_bytes)
+            stored_path = str(save_path)
 
         lang_spec = get_language_spec(language_code)
         vision_res = await self.ai_provider.analyze_crop_image(
-            image_bytes=image_bytes,
+            image_bytes=clean_bytes,
             mime_type=mime_type,
             crop_type=crop_type,
             crop_age_days=crop_age_days,
@@ -193,12 +270,17 @@ class CropDoctorService:
                 language_code=lang_spec.code,
             )
 
+        effective_crop_type = (crop_type.strip() if crop_type else None) or vision_res.identified_crop
+        next_steps = list(vision_res.safe_next_steps)
+        if quality_meta.get("quality_warning"):
+            next_steps.insert(0, f"Photo quality tip: {quality_meta['quality_warning']}")
+
         disclaimer = DISCLAIMER_BY_LANG.get(lang_spec.code, DISCLAIMER_BY_LANG["en"])
 
         record = CropAnalysisRecord(
             user_id=user.id,
-            image_path=str(save_path),
-            crop_type=crop_type,
+            image_path=stored_path,
+            crop_type=effective_crop_type,
             crop_age_days=crop_age_days,
             reported_symptoms=symptoms,
             affected_area=affected_area,
@@ -207,7 +289,7 @@ class CropDoctorService:
             confidence_level=vision_res.confidence_level,
             confidence_score=vision_res.confidence_score,
             follow_up_questions=vision_res.follow_up_questions,
-            safe_next_steps=vision_res.safe_next_steps,
+            safe_next_steps=next_steps,
             prevention_guidance=vision_res.prevention_guidance,
             recommend_expert=vision_res.recommend_expert,
             disclaimer=disclaimer,
@@ -231,6 +313,8 @@ class CropDoctorService:
             "disclaimer": record.disclaimer,
             "provider_used": record.provider_used,
             "is_live_ai": vision_res.is_live_ai,
+            "image_retained": retain_image,
+            "image_quality_note": quality_meta.get("quality_note"),
             "created_at": record.created_at,
         }
 
@@ -257,8 +341,49 @@ class CropDoctorService:
                 "recommend_expert": r.recommend_expert,
                 "disclaimer": r.disclaimer,
                 "provider_used": r.provider_used,
-                "is_live_ai": str(r.provider_used).endswith("_vision"),
+                "is_live_ai": str(r.provider_used).endswith("_vision") or r.provider_used == "huggingface_plant_disease_cv",
+                "image_retained": not str(r.image_path).startswith("[deleted"),
+                "image_quality_note": None,
                 "created_at": r.created_at,
             }
             for r in rows
         ]
+
+    @staticmethod
+    def delete_record(db: Session, user_id: int, analysis_id: int) -> bool:
+        row = (
+            db.query(CropAnalysisRecord)
+            .filter(CropAnalysisRecord.id == analysis_id, CropAnalysisRecord.user_id == user_id)
+            .first()
+        )
+        if not row:
+            return False
+        if row.image_path and not str(row.image_path).startswith("[deleted"):
+            try:
+                Path(row.image_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        db.delete(row)
+        db.commit()
+        return True
+
+    @staticmethod
+    def purge_expired_images(db: Session, retention_days: int) -> int:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, retention_days))
+        rows = (
+            db.query(CropAnalysisRecord)
+            .filter(CropAnalysisRecord.created_at < cutoff)
+            .all()
+        )
+        purged = 0
+        for row in rows:
+            if row.image_path and not str(row.image_path).startswith("[deleted"):
+                try:
+                    Path(row.image_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                row.image_path = "[deleted_by_retention_policy]"
+                purged += 1
+        if purged:
+            db.commit()
+        return purged

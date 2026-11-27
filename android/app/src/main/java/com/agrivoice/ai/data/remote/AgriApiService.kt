@@ -89,6 +89,9 @@ interface AgriApiService {
     @GET("api/v1/crop-doctor/history")
     suspend fun getCropDoctorHistory(@Query("limit") limit: Int = 20): List<CropDoctorResponseDto>
 
+    @DELETE("api/v1/crop-doctor/history/{analysis_id}")
+    suspend fun deleteCropDoctorRecord(@Path("analysis_id") analysisId: Long): Map<String, Any>
+
     @GET("api/v1/weather/geocode")
     suspend fun geocodeLocation(@Query("query") query: String): List<GeocodedLocationItemDto>
 

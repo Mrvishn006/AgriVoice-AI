@@ -34,6 +34,7 @@ class VisionAnalysisResult:
     recommend_expert: bool
     provider_used: str
     is_live_ai: bool = False
+    identified_crop: Optional[str] = None
 
 
 SYSTEM_PROMPT_TEMPLATE = """You are AgriVoice AI, a trusted, respectful Indian agricultural companion helping farmers.
@@ -716,27 +717,46 @@ class ConfigurableAIProvider:
     """Routes AI text & vision requests to configured cloud LLM with retry/backoff or safe local fallback."""
 
     def __init__(self) -> None:
-        self.settings = get_settings()
         self.fallback = RuleBasedAgriEngine()
 
-    def _active_text_provider(self) -> str:
+    @property
+    def settings(self):
+        return get_settings()
+
+    def _provider_priority_list(self) -> list[str]:
         pref = self.settings.AI_PROVIDER.lower().strip()
+        configured: list[str] = []
+        available = {
+            "gemini": bool(self.settings.GEMINI_API_KEY.strip()),
+            "openai": bool(self.settings.OPENAI_API_KEY.strip()),
+            "sarvam": bool(self.settings.SARVAM_API_KEY.strip()),
+        }
         if pref == "rule_based":
-            return "rule_based"
-        if pref == "gemini" and self.settings.GEMINI_API_KEY:
-            return "gemini"
-        if pref == "openai" and self.settings.OPENAI_API_KEY:
-            return "openai"
-        if pref == "sarvam" and self.settings.SARVAM_API_KEY:
-            return "sarvam"
-        if pref == "auto":
-            if self.settings.GEMINI_API_KEY:
-                return "gemini"
-            if self.settings.OPENAI_API_KEY:
-                return "openai"
-            if self.settings.SARVAM_API_KEY:
-                return "sarvam"
-        return "rule_based"
+            return []
+        if pref in available:
+            if available[pref]:
+                configured.append(pref)
+            return configured
+        for candidate in ("gemini", "openai", "sarvam"):
+            if available[candidate]:
+                configured.append(candidate)
+        return configured
+
+    def _active_text_provider(self) -> str:
+        providers = self._provider_priority_list()
+        return providers[0] if providers else "rule_based"
+
+    def provider_diagnostics(self) -> dict[str, Any]:
+        return {
+            "ai_provider_setting": self.settings.AI_PROVIDER,
+            "active_text_provider": self._active_text_provider(),
+            "gemini_configured": bool(self.settings.GEMINI_API_KEY.strip()),
+            "openai_configured": bool(self.settings.OPENAI_API_KEY.strip()),
+            "sarvam_configured": bool(self.settings.SARVAM_API_KEY.strip()),
+            "huggingface_vision_configured": bool(self.settings.HF_API_TOKEN.strip()),
+            "speech_provider_setting": self.settings.SPEECH_PROVIDER,
+            "any_live_ai_configured": bool(self._provider_priority_list()),
+        }
 
     async def _post_with_retry(
         self,
@@ -774,8 +794,8 @@ class ConfigurableAIProvider:
         history: Optional[list[dict[str, str]]] = None,
         context: Optional[dict[str, Any]] = None,
     ) -> AIResponse:
-        provider = self._active_text_provider()
-        if provider == "rule_based":
+        providers = self._provider_priority_list()
+        if not providers:
             return self.fallback.answer(question, language_code, history=history, context=context)
 
         lang_spec = get_language_spec(language_code)
@@ -792,32 +812,49 @@ class ConfigurableAIProvider:
             f"Farmer context: {json.dumps(context or {}, ensure_ascii=False)}\n"
             f"Farmer question: {question}"
         )
+        fallback_intent = self.fallback.detect_intent(question)
 
-        try:
-            if provider == "gemini":
-                data = await self._call_gemini_text(system_prompt, user_prompt)
-            elif provider == "openai":
-                data = await self._call_openai_text(system_prompt, user_prompt)
-            elif provider == "sarvam":
-                data = await self._call_sarvam_text(system_prompt, user_prompt)
-            else:
-                data = None
+        for provider in providers:
+            try:
+                if provider == "gemini":
+                    data = await self._call_gemini_text(system_prompt, user_prompt, fallback_intent)
+                elif provider == "openai":
+                    data = await self._call_openai_text(system_prompt, user_prompt, fallback_intent)
+                elif provider == "sarvam":
+                    data = await self._call_sarvam_text(system_prompt, user_prompt, fallback_intent)
+                else:
+                    data = None
 
-            if data and data.get("answer_text"):
-                return AIResponse(
-                    answer_text=str(data["answer_text"]),
-                    intent=str(data.get("intent", "general")),
-                    follow_up_questions=[str(x) for x in data.get("follow_up_questions", [])[:4]],
-                    confidence_note=str(data.get("confidence_note", "AI guidance; verify locally.")),
-                    provider_used=provider,
-                    is_live_ai=True,
-                )
-        except Exception as exc:
-            logger.warning("External AI provider '%s' failed (%s); falling back safely.", provider, exc)
+                if data and data.get("answer_text"):
+                    return AIResponse(
+                        answer_text=str(data["answer_text"]),
+                        intent=str(data.get("intent", fallback_intent)),
+                        follow_up_questions=[str(x) for x in data.get("follow_up_questions", [])[:4]],
+                        confidence_note=str(data.get("confidence_note", "AI guidance; verify locally.")),
+                        provider_used=provider,
+                        is_live_ai=True,
+                    )
+            except Exception as exc:
+                logger.warning("External AI provider '%s' failed (%s); trying next provider or fallback.", provider, exc)
 
         return self.fallback.answer(question, language_code, history=history, context=context)
 
-    async def _call_gemini_text(self, system_prompt: str, user_prompt: str) -> Optional[dict[str, Any]]:
+    @staticmethod
+    def _coerce_text_payload(raw_text: str, fallback_intent: str) -> Optional[dict[str, Any]]:
+        parsed = _extract_json_block(raw_text)
+        if parsed and parsed.get("answer_text"):
+            return parsed
+        clean = raw_text.strip()
+        if clean:
+            return {
+                "answer_text": clean,
+                "intent": fallback_intent,
+                "follow_up_questions": [],
+                "confidence_note": "Live AI response; confirm chemical dosages with your local KVK.",
+            }
+        return None
+
+    async def _call_gemini_text(self, system_prompt: str, user_prompt: str, fallback_intent: str = "general") -> Optional[dict[str, Any]]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.settings.GEMINI_MODEL}:generateContent"
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -826,9 +863,9 @@ class ConfigurableAIProvider:
         }
         body = await self._post_with_retry(url, params={"key": self.settings.GEMINI_API_KEY}, json_body=payload)
         text = body["candidates"][0]["content"]["parts"][0]["text"]
-        return _extract_json_block(text)
+        return self._coerce_text_payload(text, fallback_intent)
 
-    async def _call_openai_text(self, system_prompt: str, user_prompt: str) -> Optional[dict[str, Any]]:
+    async def _call_openai_text(self, system_prompt: str, user_prompt: str, fallback_intent: str = "general") -> Optional[dict[str, Any]]:
         url = "https://api.openai.com/v1/chat/completions"
         headers = {"Authorization": f"Bearer {self.settings.OPENAI_API_KEY}"}
         payload = {
@@ -842,9 +879,9 @@ class ConfigurableAIProvider:
         }
         body = await self._post_with_retry(url, headers=headers, json_body=payload)
         text = body["choices"][0]["message"]["content"]
-        return _extract_json_block(text)
+        return self._coerce_text_payload(text, fallback_intent)
 
-    async def _call_sarvam_text(self, system_prompt: str, user_prompt: str) -> Optional[dict[str, Any]]:
+    async def _call_sarvam_text(self, system_prompt: str, user_prompt: str, fallback_intent: str = "general") -> Optional[dict[str, Any]]:
         url = "https://api.sarvam.ai/v1/chat/completions"
         headers = {"api-subscription-key": self.settings.SARVAM_API_KEY}
         payload = {
@@ -856,7 +893,7 @@ class ConfigurableAIProvider:
         }
         body = await self._post_with_retry(url, headers=headers, json_body=payload)
         text = body["choices"][0]["message"]["content"]
-        return _extract_json_block(text)
+        return self._coerce_text_payload(text, fallback_intent)
 
     async def analyze_crop_image(
         self,
@@ -868,82 +905,144 @@ class ConfigurableAIProvider:
         affected_area: Optional[str],
         language_code: str,
     ) -> Optional[VisionAnalysisResult]:
-        provider = self._active_text_provider()
-        if provider not in ("gemini", "openai"):
-            return None
-
+        """
+        Multimodal / Agricultural Vision Pipeline with provider failover:
+        1. Gemini 2.5 Flash Vision (Primary — Indian field photos + Telugu/Hindi/English JSON triage)
+        2. OpenAI gpt-4o-mini Vision (Secondary multimodal failover)
+        3. HuggingFace PlantVillage Classifier (Optional specialist leaf model if HF_API_TOKEN is set)
+        """
+        vision_providers = [p for p in self._provider_priority_list() if p in ("gemini", "openai")]
         lang_spec = get_language_spec(language_code)
         prompt = (
             f"Analyze this crop photograph carefully for a farmer in India. Respond in {lang_spec.name_en} ({lang_spec.code}).\n"
             f"Farmer metadata: crop_type={crop_type or 'unknown'}, crop_age_days={crop_age_days or 'unknown'}, "
             f"reported_symptoms={symptoms or 'none'}, affected_area={affected_area or 'unknown'}.\n"
             "STRICT RULES:\n"
+            "- Identify the crop species if visually recognizable, or explicitly state if unclear.\n"
             "- NEVER present a confirmed diagnosis; always list possible causes with uncertainty.\n"
             "- NEVER recommend pesticide dosages or restricted chemicals.\n"
-            "- If image is blurry, not a crop/leaf, or uncertain, set confidence_level='low' and recommend_expert=true.\n"
-            "Return JSON with keys: possible_causes (list of {name, likelihood, reasoning}), "
+            "- If image is blurry, dark, not a crop/leaf, or uncertain, set confidence_level='low' and recommend_expert=true.\n"
+            "Return JSON with keys: identified_crop (string or null), possible_causes (list of {name, likelihood, reasoning}), "
             "confidence_level ('low'|'medium'|'high'), confidence_score (0.0-1.0), "
             "follow_up_questions (list of strings), safe_next_steps (list of strings), "
             "prevention_guidance (list of strings), recommend_expert (boolean)."
         )
         b64 = base64.b64encode(image_bytes).decode("ascii")
-        try:
-            if provider == "gemini":
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.settings.GEMINI_MODEL}:generateContent"
-                payload = {
-                    "contents": [
-                        {
-                            "role": "user",
-                            "parts": [
-                                {"text": prompt},
-                                {"inlineData": {"mimeType": mime_type, "data": b64}},
-                            ],
-                        }
-                    ],
-                    "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-                }
-                body = await self._post_with_retry(
-                    url, params={"key": self.settings.GEMINI_API_KEY}, json_body=payload, timeout=25.0
-                )
-                text = body["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                url = "https://api.openai.com/v1/chat/completions"
-                headers = {"Authorization": f"Bearer {self.settings.OPENAI_API_KEY}"}
-                payload = {
-                    "model": self.settings.OPENAI_MODEL,
-                    "temperature": 0.2,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
-                            ],
-                        }
-                    ],
-                }
-                body = await self._post_with_retry(url, headers=headers, json_body=payload, timeout=25.0)
-                text = body["choices"][0]["message"]["content"]
+        for provider in vision_providers:
+            try:
+                if provider == "gemini":
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.settings.GEMINI_MODEL}:generateContent"
+                    payload = {
+                        "contents": [
+                            {
+                                "role": "user",
+                                "parts": [
+                                    {"text": prompt},
+                                    {"inlineData": {"mimeType": mime_type, "data": b64}},
+                                ],
+                            }
+                        ],
+                        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+                    }
+                    body = await self._post_with_retry(
+                        url, params={"key": self.settings.GEMINI_API_KEY}, json_body=payload, timeout=25.0
+                    )
+                    text = body["candidates"][0]["content"]["parts"][0]["text"]
+                else:
+                    url = "https://api.openai.com/v1/chat/completions"
+                    headers = {"Authorization": f"Bearer {self.settings.OPENAI_API_KEY}"}
+                    payload = {
+                        "model": self.settings.OPENAI_MODEL,
+                        "temperature": 0.2,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt},
+                                    {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
+                                ],
+                            }
+                        ],
+                    }
+                    body = await self._post_with_retry(url, headers=headers, json_body=payload, timeout=25.0)
+                    text = body["choices"][0]["message"]["content"]
 
-            parsed = _extract_json_block(text)
-            if not parsed:
+                parsed = _extract_json_block(text)
+                if not parsed:
+                    continue
+                score = float(parsed.get("confidence_score", 0.45))
+                level = str(parsed.get("confidence_level", "low")).lower()
+                if level not in ("low", "medium", "high"):
+                    level = "low"
+                raw_crop = parsed.get("identified_crop")
+                identified_crop = str(raw_crop).strip() if raw_crop else None
+                return VisionAnalysisResult(
+                    possible_causes=parsed.get("possible_causes", []),
+                    confidence_level=level,
+                    confidence_score=max(0.0, min(1.0, score)),
+                    follow_up_questions=[str(x) for x in parsed.get("follow_up_questions", [])[:4]],
+                    safe_next_steps=[str(x) for x in parsed.get("safe_next_steps", [])],
+                    prevention_guidance=[str(x) for x in parsed.get("prevention_guidance", [])],
+                    recommend_expert=bool(parsed.get("recommend_expert", True)) or level == "low",
+                    provider_used=f"{provider}_vision",
+                    is_live_ai=True,
+                    identified_crop=identified_crop,
+                )
+            except Exception as exc:
+                logger.warning("Vision AI provider '%s' failed (%s); trying next vision model.", provider, exc)
+
+        if self.settings.HF_API_TOKEN.strip():
+            hf_res = await self._analyze_with_huggingface_classifier(image_bytes, mime_type)
+            if hf_res is not None:
+                return hf_res
+        return None
+
+    async def _analyze_with_huggingface_classifier(
+        self, image_bytes: bytes, mime_type: str
+    ) -> Optional[VisionAnalysisResult]:
+        url = f"https://api-inference.huggingface.co/models/{self.settings.HF_PLANT_DISEASE_MODEL}"
+        headers = {
+            "Authorization": f"Bearer {self.settings.HF_API_TOKEN.strip()}",
+            "Content-Type": mime_type,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(url, headers=headers, content=image_bytes)
+                resp.raise_for_status()
+                preds = resp.json()
+            if not isinstance(preds, list) or not preds:
                 return None
-            score = float(parsed.get("confidence_score", 0.45))
-            level = str(parsed.get("confidence_level", "low")).lower()
-            if level not in ("low", "medium", "high"):
-                level = "low"
+            top = sorted(preds, key=lambda p: float(p.get("score", 0.0)), reverse=True)[:2]
+            top_score = float(top[0].get("score", 0.0))
+            level = "medium" if top_score >= 0.65 else "low"
+            causes = [
+                {
+                    "name": str(item.get("label", "Unclassified pattern")).replace("___", " — ").replace("_", " "),
+                    "likelihood": f"Model confidence {int(float(item.get('score', 0.0)) * 100)}% (PlantVillage CV)",
+                    "reasoning": "Classified visually against agricultural leaf dataset; field verification required.",
+                }
+                for item in top
+            ]
             return VisionAnalysisResult(
-                possible_causes=parsed.get("possible_causes", []),
+                possible_causes=causes,
                 confidence_level=level,
-                confidence_score=max(0.0, min(1.0, score)),
-                follow_up_questions=[str(x) for x in parsed.get("follow_up_questions", [])[:4]],
-                safe_next_steps=[str(x) for x in parsed.get("safe_next_steps", [])],
-                prevention_guidance=[str(x) for x in parsed.get("prevention_guidance", [])],
-                recommend_expert=bool(parsed.get("recommend_expert", True)) or level == "low",
-                provider_used=f"{provider}_vision",
+                confidence_score=max(0.0, min(1.0, top_score)),
+                follow_up_questions=[
+                    "Are these symptoms spreading across multiple plants or isolated to a few leaves?",
+                    "Have you observed pests on the leaf underside or recent waterlogging?",
+                ],
+                safe_next_steps=[
+                    "Verify the leaf close-up with your local KVK / Agriculture Officer before any chemical spray.",
+                    "Maintain field drainage and remove severely wilted lower leaves cleanly.",
+                ],
+                prevention_guidance=[
+                    "Use certified healthy seed, proper spacing, and yellow sticky traps for pest scouting."
+                ],
+                recommend_expert=True,
+                provider_used="huggingface_plant_disease_cv",
                 is_live_ai=True,
             )
         except Exception as exc:
-            logger.warning("Vision AI provider '%s' failed: %s", provider, exc)
+            logger.warning("HuggingFace Plant Disease classifier failed: %s", exc)
             return None

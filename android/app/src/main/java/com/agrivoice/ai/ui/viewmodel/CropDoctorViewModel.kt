@@ -161,4 +161,20 @@ class CropDoctorViewModel(
     fun consumeConsultationSpeech() {
         _uiState.value = _uiState.value.copy(latestConsultToSpeak = null)
     }
+
+    fun deleteRecord(analysisId: Long) {
+        viewModelScope.launch {
+            when (val res = repository.deleteRecord(analysisId)) {
+                is DataOutcome.Success -> {
+                    _uiState.value = _uiState.value.copy(
+                        history = _uiState.value.history.filterNot { it.analysisId == analysisId },
+                        result = if (_uiState.value.result?.analysisId == analysisId) null else _uiState.value.result
+                    )
+                }
+                is DataOutcome.Failure -> {
+                    _uiState.value = _uiState.value.copy(errorMessage = res.message)
+                }
+            }
+        }
+    }
 }

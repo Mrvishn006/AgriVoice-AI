@@ -197,6 +197,20 @@ class SpeechTranscribeResponse(BaseModel):
     message: str
 
 
+class SpeechSynthesizeRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000)
+    language_code: str = Field(default="en", max_length=16)
+
+
+class SpeechSynthesizeResponse(BaseModel):
+    audio_base64: Optional[str] = None
+    mime_type: Optional[str] = None
+    language_code: str
+    provider_used: str
+    is_available: bool
+    message: str
+
+
 # --- Crop Doctor ---
 class PossibleCause(BaseModel):
     name: str
@@ -218,6 +232,8 @@ class CropDoctorResponse(BaseModel):
     disclaimer: str
     provider_used: str
     is_live_ai: bool = False
+    image_retained: bool = True
+    image_quality_note: Optional[str] = None
     created_at: datetime
 
 

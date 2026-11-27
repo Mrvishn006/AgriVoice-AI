@@ -71,10 +71,12 @@ class NetworkRetryAndCrashMonitorTest {
     }
 
     @Test
-    fun releaseRequiresHttpsWhileDebugPermitsHttp() {
-        assertTrue(ApiClientProvider.isAllowedEndpointUrl("https://api.agrivoice.example.com/", isDebugBuild = false))
+    fun releaseRequiresHttpsAndBlocksPlaceholderUrls() {
+        assertTrue(ApiClientProvider.isAllowedEndpointUrl("https://api.my-farm-domain.in/", isDebugBuild = false))
         assertFalse(ApiClientProvider.isAllowedEndpointUrl("http://10.0.2.2:8000/", isDebugBuild = false))
         assertTrue(ApiClientProvider.isAllowedEndpointUrl("http://10.0.2.2:8000/", isDebugBuild = true))
+        assertTrue(ApiClientProvider.isPlaceholderBackendUrl("https://api.agrivoice.example.com/"))
+        assertFalse(ApiClientProvider.isPlaceholderBackendUrl("https://api.my-farm-domain.in/"))
     }
 
     @Test

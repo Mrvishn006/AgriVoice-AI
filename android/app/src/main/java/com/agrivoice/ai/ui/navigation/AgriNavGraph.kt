@@ -217,6 +217,7 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                 },
                 onAskConsultation = { q -> cropDoctorVm.askConsultationQuestion(q, prefs.preferredLanguage) },
                 onConsumeConsultSpeech = { cropDoctorVm.consumeConsultationSpeech() },
+                onDeleteRecord = { id -> cropDoctorVm.deleteRecord(id) },
                 onClearResult = { cropDoctorVm.clearResult() },
                 onBack = { navController.popBackStack() }
             )

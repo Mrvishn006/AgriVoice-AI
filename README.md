@@ -195,13 +195,13 @@ Never commit `.env` files, API keys, or `.jks`/`.keystore` files.
 | Suite / Check | Environment Tested | Result |
 |---|---|---|
 | **Backend Static Analysis (`ruff`)** | `backend/app` (`E,F,W`, ignore `E501`) | **PASSED** (`All checks passed!`) |
-| **Backend Pytest (SQLite)** | `backend/tests/` (`pytest -v`) | **PASSED** (`26 passed`, 1 Starlette deprecation warning) |
-| **Backend Integration + Restart Persistence (Real MySQL `8.0.46`)** | `mysqld.exe 8.0.46`, `schema.sql` 12 tables, `pytest -v`, Uvicorn restart test | **PASSED** (`26 passed`; registration, profile & Telugu history persisted across process restart; delete verified `0` rows remaining) |
-| **Live External Weather API** | `uvicorn` -> Open-Meteo Forecast & Geocoding APIs | **PASSED** (`200 OK` live forecasts & geocoding; `/health/ready` `"weather_provider": "reachable"`; returns honest `503` when upstream is unreachable/offline) |
+| **Backend Pytest (SQLite)** | `backend/tests/` (`pytest -v`) | **PASSED** (`29 passed`, 1 Starlette deprecation warning) |
+| **Backend Integration + Restart Persistence (Real MySQL `8.0.46`)** | `mysqld.exe 8.0.46`, `schema.sql` 12 tables, `pytest -v`, Uvicorn restart test | **PASSED** (`29 passed`; registration, profile & Telugu history persisted across process restart; delete verified `0` rows remaining) |
+| **Live External Weather API** | `uvicorn` -> Open-Meteo Forecast & Geocoding APIs | **PASSED** (`200 OK` live 5-day + 12-hourly forecast, humidity, precip probability & geocoding; repeat call `is_cached=true`; `/health/ready` `"weather_provider": "reachable"`) |
 | **Android Lint (`lintDebug`, `lintVitalRelease`)** | Gradle `8.9`, JDK `21` | **PASSED** (`BUILD SUCCESSFUL`, `lintDebug`: 0 errors, 67 warnings) |
 | **Android JVM Unit Tests** | `testDebugUnitTest` across 8 test suites | **PASSED** (`22 passed, 0 failed, 0 skipped`) |
-| **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`apksigner verify` & `jarsigner -verify` clean using local RSA-2048 release keystore) |
-| **Physical Device / Emulator UI Tests** | `MainActivitySmokeTest`, GPS, Mic STT, Speaker TTS, CameraX, Airplane-Mode Sync | **NOT EXECUTED** (`adb devices` = 0, no AVD images installed locally) |
+| **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`assembleRelease` blocks placeholder/missing `AGRIVOICE_PROD_BASE_URL` unless explicitly opted into local signing verification; `apksigner verify` & `jarsigner -verify` clean) |
+| **Physical Device / Emulator UI Tests** | `MainActivitySmokeTest`, GPS, Mic STT, Speaker TTS, CameraX, Airplane-Mode Sync | **NOT EXECUTED** (`adb devices` = 0, no AVD images installed locally; see [`REAL_DEVICE_TESTING_CHECKLIST.md`](docs/reports/REAL_DEVICE_TESTING_CHECKLIST.md)) |
 
 Detailed test logs and checklists live under [`docs/reports/`](docs/reports/).
 

@@ -7,6 +7,7 @@ from app.api.deps import get_current_user
 from app.core.rate_limiter import enforce_ai_rate_limit
 from app.db.database import get_db
 from app.db.models import User
+from app.providers.ai_provider import ConfigurableAIProvider
 from app.schemas.api_schemas import (
     AssistantAskRequest,
     AssistantAskResponse,
@@ -16,6 +17,13 @@ from app.services.assistant_service import AssistantService
 
 router = APIRouter(prefix="/assistant", tags=["AI Farming Assistant"])
 assistant_service = AssistantService()
+ai_diagnostics = ConfigurableAIProvider()
+
+
+@router.get("/providers")
+def get_ai_provider_status(current_user: User = Depends(get_current_user)):
+    """Return non-secret status of configured AI, Vision, and Speech providers."""
+    return ai_diagnostics.provider_diagnostics()
 
 
 @router.post(

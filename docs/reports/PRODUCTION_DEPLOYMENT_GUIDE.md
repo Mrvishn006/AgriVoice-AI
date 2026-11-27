@@ -32,9 +32,10 @@ From `deploy/`:
 Build the Android app pointing `AGRIVOICE_PROD_BASE_URL` at your HTTPS deployment URL:
 ```bash
 cd android
-./gradlew assembleRelease -PAGRIVOICE_PROD_BASE_URL="https://your-domain.example.com/"
+./gradlew assembleRelease bundleRelease -PAGRIVOICE_PROD_BASE_URL="https://api.your-real-domain.com/"
 ```
-Note: `assembleRelease` requires release signing configuration (`signingConfigs.release`) before Play Store or public distribution; the repository currently configures debug signing for `assembleDebug`.
+Release builds **fail intentionally** if `AGRIVOICE_PROD_BASE_URL` is omitted, uses plain HTTP, or points at a placeholder domain (`example.com`, `localhost`, `127.0.0.1`, `10.0.2.2`). Pass `-PAGRIVOICE_ALLOW_PLACEHOLDER_RELEASE=true` **only** when performing local release-signing verification without a live public server.
 
 ## 5. Verification Status Note
-- `deploy/Dockerfile`, `deploy/docker-compose.yml`, and `deploy/nginx.conf` were authored during this pass; they have NOT been executed locally because Docker Engine and `mysqld` are not installed on this Windows host.
+- `deploy/Dockerfile`, `deploy/docker-compose.yml`, [`deploy/.env.production.example`](file:///c:/Users/vishn/Desktop/Hackthon/deploy/.env.production.example), and `deploy/nginx.conf` prepare the containerized MySQL + FastAPI + Nginx TLS stack.
+- Real MySQL 8.0.46 persistence and API acceptance were verified locally against `mysqld.exe 8.0.46`, while public cloud VM hosting, DNS records, and Let's Encrypt TLS issuance still require your target server environment.

@@ -40,8 +40,12 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = "gpt-4o-mini"
     SARVAM_API_KEY: str = ""
 
-    # Speech Provider Config
+    # Speech & Vision ML Provider Config
     SPEECH_PROVIDER: str = "auto"  # auto | openai | sarvam | none
+    SARVAM_TTS_MODEL: str = "bulbul:v2"
+    OPENAI_TTS_MODEL: str = "tts-1"
+    HF_API_TOKEN: str = ""
+    HF_PLANT_DISEASE_MODEL: str = "linkanjarad/mobilenet_v2_1.0_224-plant-disease-identification"
 
     # Weather Config (Open-Meteo works live without API key)
     OPENWEATHER_API_KEY: str = ""
@@ -51,9 +55,10 @@ class Settings(BaseSettings):
     DATA_GOV_API_KEY: str = ""
     DATA_GOV_MANDI_RESOURCE_ID: str = "9ef84268-d588-465a-a308-a864a43d0070"
 
-    # File Uploads
+    # File Uploads & Privacy Retention
     UPLOAD_DIR: str = "./uploads"
     MAX_IMAGE_SIZE_MB: int = 10
+    IMAGE_RETENTION_DAYS: int = 30
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -79,6 +84,19 @@ class Settings(BaseSettings):
     def cors_origin_list(self) -> list[str]:
         origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
         return origins or ["*"]
+
+    def production_config_issues(self) -> list[str]:
+        """Return non-secret configuration gaps that must be fixed before public production launch."""
+        issues: list[str] = []
+        if "change-me" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+            issues.append("SECRET_KEY uses insecure default or is shorter than 32 characters")
+        if "example.com" in self.APP_URL.lower():
+            issues.append("APP_URL uses placeholder domain (example.com)")
+        if not self.is_mysql and self.APP_ENV.lower() == "production":
+            issues.append("DATABASE_URL is not configured for MySQL in production mode")
+        if self.APP_ENV.lower() == "production" and self.cors_origin_list == ["*"]:
+            issues.append("CORS_ORIGINS is wildcard '*' in production mode")
+        return issues
 
 
 @lru_cache

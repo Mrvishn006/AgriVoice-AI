@@ -134,6 +134,7 @@ fun CropDoctorScreen(
     ) -> Unit,
     onAskConsultation: (question: String) -> Unit,
     onConsumeConsultSpeech: () -> Unit,
+    onDeleteRecord: (analysisId: Long) -> Unit = {},
     onClearResult: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -374,6 +375,18 @@ fun CropDoctorScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
+                    res.imageQualityNote?.let { qNote ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(text = qNote, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!res.cropType.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Crop context: ${res.cropType}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     if (res.recommendExpert) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -559,7 +572,16 @@ fun CropDoctorScreen(
                             past.possibleCauses.firstOrNull()?.name ?: "Triage saved",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        Text(past.createdAt.take(16), style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(past.createdAt.take(16), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { onDeleteRecord(past.analysisId) }) {
+                                Text("Delete Photo & Record")
+                            }
+                        }
                     }
                 }
             }

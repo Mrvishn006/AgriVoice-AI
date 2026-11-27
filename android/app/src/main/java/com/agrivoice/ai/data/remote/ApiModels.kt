@@ -144,6 +144,8 @@ data class CropDoctorResponseDto(
     @SerializedName("disclaimer") val disclaimer: String,
     @SerializedName("provider_used") val providerUsed: String,
     @SerializedName("is_live_ai") val isLiveAi: Boolean = false,
+    @SerializedName("image_retained") val imageRetained: Boolean = true,
+    @SerializedName("image_quality_note") val imageQualityNote: String? = null,
     @SerializedName("created_at") val createdAt: String
 )
 

@@ -29,6 +29,10 @@ APP_VERSION = "1.0.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting %s (env=%s)", settings.APP_NAME, settings.APP_ENV)
+    prod_issues = settings.production_config_issues()
+    if settings.APP_ENV.lower() == "production" and prod_issues:
+        for issue in prod_issues:
+            logger.warning("PRODUCTION CONFIG WARNING: %s", issue)
     init_db()
     with SessionLocal() as db:
         seed_initial_data(db)

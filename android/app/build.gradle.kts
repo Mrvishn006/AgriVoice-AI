@@ -5,10 +5,52 @@ plugins {
     alias(libs.plugins.kotlin.kapt)
 }
 
-val prodBaseUrl = (project.findProperty("AGRIVOICE_PROD_BASE_URL") as String?)
+val rawProdBaseUrl = (project.findProperty("AGRIVOICE_PROD_BASE_URL") as String?)
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
-    ?: "https://api.agrivoice.example.com/"
+    ?: System.getenv("AGRIVOICE_PROD_BASE_URL")?.trim()?.takeIf { it.isNotEmpty() }
+
+val allowPlaceholderRelease = ((project.findProperty("AGRIVOICE_ALLOW_PLACEHOLDER_RELEASE") as String?)
+    ?.trim()
+    ?: System.getenv("AGRIVOICE_ALLOW_PLACEHOLDER_RELEASE")?.trim())
+    ?.toBooleanStrictOrNull() ?: false
+
+fun isPlaceholderOrUnsafeUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return true
+    val lower = url.lowercase()
+    return !lower.startsWith("https://") ||
+        lower.contains(".example.") ||
+        lower.contains("example.com") ||
+        lower.contains("localhost") ||
+        lower.contains("127.0.0.1") ||
+        lower.contains("10.0.2.2")
+}
+
+val prodBaseUrl = rawProdBaseUrl ?: "https://api.agrivoice.example.com/"
+val isPlaceholderProdUrl = isPlaceholderOrUnsafeUrl(rawProdBaseUrl)
+
+gradle.taskGraph.whenReady {
+    val runningReleasePackaging = allTasks.any { task ->
+        task.name in setOf(
+            "assembleRelease",
+            "bundleRelease",
+            "packageRelease",
+            "packageReleaseBundle",
+            "signReleaseBundle"
+        )
+    }
+    if (runningReleasePackaging && isPlaceholderProdUrl) {
+        if (!allowPlaceholderRelease) {
+            throw GradleException(
+                "Release build blocked: AGRIVOICE_PROD_BASE_URL is missing, non-HTTPS, or still a placeholder ($prodBaseUrl). " +
+                    "Pass -PAGRIVOICE_PROD_BASE_URL=\"https://api.your-domain.com/\" with your deployed HTTPS backend URL " +
+                    "(or -PAGRIVOICE_ALLOW_PLACEHOLDER_RELEASE=true ONLY for local release-signing verification)."
+            )
+        } else {
+            logger.warn("WARNING: Building release artifact with placeholder URL '$prodBaseUrl' because AGRIVOICE_ALLOW_PLACEHOLDER_RELEASE=true was explicitly supplied.")
+        }
+    }
+}
 
 val allowReleaseCleartext = (project.findProperty("AGRIVOICE_ALLOW_CLEARTEXT") as String?)
     ?.toBooleanStrictOrNull() ?: false
@@ -59,10 +101,12 @@ android {
         debug {
             // Emulator loopback for local FastAPI dev; editable in Profile & Settings
             buildConfigField("String", "DEFAULT_BASE_URL", "\"http://10.0.2.2:8000/\"")
+            buildConfigField("boolean", "IS_PLACEHOLDER_BACKEND", "false")
             manifestPlaceholders["usesCleartextTraffic"] = "true"
         }
         release {
             buildConfigField("String", "DEFAULT_BASE_URL", "\"$prodBaseUrl\"")
+            buildConfigField("boolean", "IS_PLACEHOLDER_BACKEND", isPlaceholderProdUrl.toString())
             manifestPlaceholders["usesCleartextTraffic"] = allowReleaseCleartext.toString()
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")

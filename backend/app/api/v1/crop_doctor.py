@@ -26,6 +26,7 @@ async def analyze_crop_photo(
     symptoms: Optional[str] = Form(default=None),
     affected_area: Optional[str] = Form(default=None),
     language_code: str = Form(default="en"),
+    retain_image: bool = Form(default=True),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -41,6 +42,7 @@ async def analyze_crop_photo(
             symptoms=symptoms,
             affected_area=affected_area,
             language_code=language_code,
+            retain_image=retain_image,
         )
         return CropDoctorResponse(**res)
     except ValueError as exc:
@@ -58,3 +60,15 @@ def get_crop_doctor_history(
 ):
     rows = crop_doctor_service.list_history(db=db, user_id=current_user.id, limit=limit)
     return [CropDoctorResponse(**r) for r in rows]
+
+
+@router.delete("/history/{analysis_id}")
+def delete_crop_doctor_record(
+    analysis_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    deleted = crop_doctor_service.delete_record(db=db, user_id=current_user.id, analysis_id=analysis_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis record not found.")
+    return {"status": "deleted", "analysis_id": analysis_id}
