@@ -1,0 +1,849 @@
+import asyncio
+import base64
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any, Optional
+
+import httpx
+
+from app.core.config import get_settings
+from app.providers.languages import get_language_spec
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AIResponse:
+    answer_text: str
+    intent: str
+    follow_up_questions: list[str]
+    confidence_note: str
+    provider_used: str
+    is_live_ai: bool = False
+
+
+@dataclass
+class VisionAnalysisResult:
+    possible_causes: list[dict[str, str]]
+    confidence_level: str
+    confidence_score: float
+    follow_up_questions: list[str]
+    safe_next_steps: list[str]
+    prevention_guidance: list[str]
+    recommend_expert: bool
+    provider_used: str
+    is_live_ai: bool = False
+
+
+SYSTEM_PROMPT_TEMPLATE = """You are AgriVoice AI, a trusted, respectful Indian agricultural companion helping farmers.
+Respond in {language_name} ({language_code}) using simple, spoken-friendly language that is easy to understand when read aloud.
+RULES:
+1. If a symptom can have multiple causes (e.g. yellow leaves on cotton, wilting, spots), DO NOT make an unsupported single diagnosis. First explain the common possibilities briefly and ask 1-3 clear follow-up questions (crop age/stage, leaf pattern—old lower vs young top leaves, soil drainage/waterlogging, recent rain/fertilizer, pests on underside).
+2. NEVER recommend unverified chemical pesticide dosages or brand names. Give safe cultural/IPM guidance and advise contacting a local Krishi Vigyan Kendra (KVK) or agriculture officer for chemical dosing.
+3. Keep paragraphs short and clear so Text-to-Speech reads them naturally.
+4. Always maintain language consistency: reply strictly in {language_name}.
+5. Return STRICT JSON with keys:
+   "answer_text": string,
+   "intent": one of ["crop_health", "weather", "irrigation", "market_price", "fertilizer", "cultivation", "govt_scheme", "general"],
+   "follow_up_questions": list of 0 to 4 short strings in {language_name},
+   "confidence_note": short string explaining uncertainty or basis of advice.
+"""
+
+
+def _extract_json_block(raw: str) -> Optional[dict[str, Any]]:
+    raw = raw.strip()
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if len(lines) >= 3:
+            raw = "\n".join(lines[1:-1]).strip()
+            if raw.startswith("json"):
+                raw = raw[4:].strip()
+    try:
+        return json.loads(raw)
+    except Exception:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start != -1 and end > start:
+            try:
+                return json.loads(raw[start : end + 1])
+            except Exception:
+                return None
+    return None
+
+
+class RuleBasedAgriEngine:
+    """
+    Deterministic, multi-turn agronomy-grounded fallback engine when external AI API keys
+    are not configured or unreachable. Guarantees safe, non-fabricated guidance with
+    stateful follow-up questions in Telugu, Hindi, and English.
+    """
+
+    @staticmethod
+    def detect_intent(text: str) -> str:
+        q = text.lower()
+        if any(k in q for k in ["yellow", "spot", "curl", "pest", "worm", "disease", "blight", "పసుపు", "ఆకు", "పురుగు", "తెగులు", "पील", "पत्त", "कीट", "रोग"]):
+            return "crop_health"
+        if any(k in q for k in ["irrigat", "water", "drip", "moisture", "నీరు", "తడి", "పారుదల", "सिंचाई", "पानी"]):
+            return "irrigation"
+        if any(k in q for k in ["weather", "rain", "wind", "temp", "వాతావరణం", "వర్షం", "मौसम", "बारिश"]):
+            return "weather"
+        if any(k in q for k in ["price", "mandi", "rate", "market", "ధర", "మార్కెట్", "మండి", "भाव", "मंडी", "बाजार"]):
+            return "market_price"
+        if any(k in q for k in ["fertiliz", "urea", "dap", "npk", "manure", "ఎరువు", "యూరియా", "खाद", "यूरिया"]):
+            return "fertilizer"
+        if any(k in q for k in ["scheme", "pm-kisan", "subsidy", "insurance", "pmfby", "పథకం", "రాయితీ", "योजना", "सब्सिडी", "बीमा"]):
+            return "govt_scheme"
+        if any(k in q for k in ["seed", "sow", "harvest", "soil", "విత్తన", "నాటు", "కోత", "बीज", "बुवाई", "कटाई"]):
+            return "cultivation"
+        return "general"
+
+    def answer(
+        self,
+        question: str,
+        language_code: str,
+        history: Optional[list[dict[str, str]]] = None,
+        context: Optional[dict[str, Any]] = None,
+    ) -> AIResponse:
+        lang = get_language_spec(language_code).code
+        q = question.lower()
+        hist = history or []
+
+        # Multi-turn conversation state inspection for crop health / cotton yellowing
+        user_turns = [h["message_text"].lower() for h in hist if h.get("role") == "user"]
+        all_user_text = " ".join(user_turns + [q])
+        assistant_turns = [h["message_text"].lower() for h in hist if h.get("role") == "assistant"]
+        all_assistant_text = " ".join(assistant_turns)
+
+        has_cotton = any(k in all_user_text for k in ["cotton", "పత్తి", "कपास"])
+        has_yellow = any(k in all_user_text for k in ["yellow", "పసుపు", "पील"])
+
+        if has_cotton and has_yellow:
+            return self._cotton_yellow_multiturn(lang, all_user_text, all_assistant_text, q)
+
+        intent = self.detect_intent(question)
+        # Continue crop_health context if previous turns were about crop_health and farmer replies with short details
+        if intent == "general" and user_turns:
+            prev_intent = self.detect_intent(user_turns[-1])
+            if prev_intent == "crop_health":
+                return self._crop_health_followup_summary(lang, all_user_text)
+
+        if intent == "crop_health":
+            return self._general_crop_health(lang, question)
+        if intent == "irrigation":
+            return self._irrigation_advice(lang)
+        if intent == "weather":
+            return self._weather_advice(lang)
+        if intent == "market_price":
+            return self._market_advice(lang)
+        if intent == "fertilizer":
+            return self._fertilizer_advice(lang)
+        if intent == "govt_scheme":
+            return self._scheme_advice(lang)
+        if intent == "cultivation":
+            return self._cultivation_advice(lang)
+        return self._general_greeting_or_help(lang)
+
+    def _cotton_yellow_multiturn(
+        self,
+        lang: str,
+        all_user_text: str,
+        all_assistant_text: str,
+        current_q: str,
+    ) -> AIResponse:
+        has_stage = any(
+            k in all_user_text
+            for k in ["day", "week", "month", "flower", "boll", "vegetative", "రోజు", "వార", "दिन", "हफ्त", "सप्ताह"]
+        )
+        has_leaf_pos = any(
+            k in all_user_text
+            for k in ["lower", "upper", "top", "old", "entire", "whole", "కింది", "పై", "మొత్తం", "नीचे", "ऊपर", "पूरे"]
+        )
+        has_moisture = any(
+            k in all_user_text
+            for k in ["wet", "water", "rain", "dry", "drain", "frequent", "daily", "week", "నీరు", "తడి", "వర్షం", "पानी", "गील", "बारिश", "सूख", "सिंचाई"]
+        ) and not (
+            # Exclude initial cotton yellow question if it only asked without answering moisture
+            len(all_user_text.split()) < 14 and "wet" not in all_user_text and "rain" not in all_user_text and "पानी" not in all_user_text and "నీరు" not in all_user_text
+        )
+
+        # Step 1: Ask crop stage
+        if not has_stage:
+            if lang == "te":
+                return AIResponse(
+                    answer_text=(
+                        "పత్తి ఆకులు పసుపు రంగులోకి మారడానికి పోషక లోపం, నీరు నిలవడం లేదా రసం పీల్చే పురుగులు వంటి కారణాలు ఉండవచ్చు. "
+                        "సరైన సలహా కోసం ముందుగా చెప్పండి: మీ పత్తి పంట వేసి ఎన్ని రోజులైంది (ఏ దశలో ఉంది)?"
+                    ),
+                    intent="crop_health",
+                    follow_up_questions=[
+                        "దాదాపు 30-45 రోజుల పంట",
+                        "పూత లేదా కాయ దశ (60+ రోజులు)",
+                        "పంట ఫోటో క్రాప్ డాక్టర్‌లో పంపుతాను",
+                    ],
+                    confidence_note="బహుళ-దశల సలహా (Rule-based Fallback — లైవ్ AI కీ కాన్ఫిగర్ చేయబడలేదు).",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            if lang == "hi":
+                return AIResponse(
+                    answer_text=(
+                        "कपास की पत्तियां पीली पड़ने के कई कारण हो सकते हैं — जैसे पोषक तत्वों की कमी, खेत में पानी भरना, या रस चूसने वाले कीट। "
+                        "सही मार्गदर्शन के लिए पहले बताएं: आपकी कपास की फसल अभी कितने दिन की है या किस अवस्था में है?"
+                    ),
+                    intent="crop_health",
+                    follow_up_questions=[
+                        "लगभग 45 दिन की फसल है",
+                        "फूल या टिंडा बनने की अवस्था (60+ दिन)",
+                        "खेत का पानी और पत्तियों की स्थिति बताता हूँ",
+                    ],
+                    confidence_note="प्रारंभिक बहु-चरणीय सलाह (Rule-based Fallback — लाइव AI कुंजी कॉन्फ़िगर नहीं है)।",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            return AIResponse(
+                answer_text=(
+                    "Yellow leaves on cotton can have multiple causes, such as nutrient deficiency, excess soil moisture, or sucking pests. "
+                    "At what stage or age is your cotton crop right now?"
+                ),
+                intent="crop_health",
+                follow_up_questions=[
+                    "Around 45 days (vegetative)",
+                    "Flowering or boll formation (60+ days)",
+                    "Early seedling stage (under 25 days)",
+                ],
+                confidence_note="Rule-based multi-turn triage (no live cloud AI key configured).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+
+        # Step 2: Ask lower leaves vs entire plant
+        if not has_leaf_pos:
+            if lang == "te":
+                return AIResponse(
+                    answer_text="ధన్యవాదాలు. ఇప్పుడు చెప్పండి: కింది పాత ఆకులు మాత్రమే పసుపుగా మారుతున్నాయా, లేక మొక్క మొత్తం లేదా పై కొత్త ఆకులు కూడా పసుపుగా ఉన్నాయా?",
+                    intent="crop_health",
+                    follow_up_questions=["ఎక్కువగా కింది పాత ఆకులు", "పై కొత్త ఆకులు", "మొక్క మొత్తం పసుపుగా ఉంది"],
+                    confidence_note="పంట దశ నమోదైంది; తదుపరి నిర్ధారణ ప్రశ్న (Rule-based Fallback).",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            if lang == "hi":
+                return AIResponse(
+                    answer_text="धन्यवाद। अब बताएं: क्या केवल नीचे की पुरानी पत्तियां पीली पड़ रही हैं, या ऊपर की नई पत्तियां और पूरा पौधा पीला हो रहा है?",
+                    intent="crop_health",
+                    follow_up_questions=["ज्यादातर नीचे की पुरानी पत्तियां", "ऊपर की नई पत्तियां", "पूरा पौधा पीला है"],
+                    confidence_note="फसल अवस्था दर्ज; अगला जांच प्रश्न (Rule-based Fallback)।",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            return AIResponse(
+                answer_text="Got it. Are mostly the older lower leaves turning yellow, or is the entire plant or upper young leaves turning yellow?",
+                intent="crop_health",
+                follow_up_questions=["Mostly lower leaves", "Upper young leaves", "Entire plant"],
+                confidence_note="Stage recorded; asking leaf pattern (Rule-based Fallback).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+
+        # Step 3: Ask watering frequency & soil wetness
+        if not has_moisture and ("watering" not in all_assistant_text and "నీరు" not in all_assistant_text and "सिंचाई" not in all_assistant_text):
+            if lang == "te":
+                return AIResponse(
+                    answer_text="అర్థమైంది. దయచేసి పొలానికి ఎంత తరచుగా నీరు పెడుతున్నారు మరియు నేల తడిగా నిలిచి ఉంటోందా లేదా చెప్పండి.",
+                    intent="crop_health",
+                    follow_up_questions=["ఇటీవల వర్షం వల్ల నేల తడిగా ఉంది", "వారానికి ఒకసారి నీరు పెడుతున్నాను", "నేల పొడిగా ఉంది"],
+                    confidence_note="లక్షణాల ఆధారిత తదుపరి ప్రశ్న (Rule-based Fallback).",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            if lang == "hi":
+                return AIResponse(
+                    answer_text="ठीक है। कृपया बताएं कि आप सिंचाई कितनी बार करते हैं और क्या खेत की मिट्टी लगातार गीली रहती है?",
+                    intent="crop_health",
+                    follow_up_questions=["हाल की बारिश से मिट्टी गीली है", "हर 7-10 दिन में सिंचाई", "मिट्टी सूखी रहती है"],
+                    confidence_note="लक्षणों के आधार पर अगला प्रश्न (Rule-based Fallback)।",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            return AIResponse(
+                answer_text="Please describe your watering frequency and whether the soil remains wet or waterlogged around the roots.",
+                intent="crop_health",
+                follow_up_questions=["Soil stays wet after rain", "Irrigating once a week", "Soil is mostly dry"],
+                confidence_note="Checking moisture stress before giving qualified advice (Rule-based Fallback).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+
+        # Step 4: Qualified explanation based on collected multi-turn info
+        lower_leaves = any(k in all_user_text for k in ["lower", "old", "కింది", "नीचे"])
+        wet_soil = any(k in all_user_text for k in ["wet", "rain", "waterlog", "తడి", "వర్షం", "నిలిచ", "गील", "बारिश", "जमा"])
+
+        if lang == "te":
+            cause_summary = (
+                "మీరు చెప్పిన వివరాల ప్రకారం (కింది ఆకులు పసుపుగా మారడం"
+                + (" మరియు నేల తడిగా ఉండటం" if wet_soil else "")
+                + "), ఇది ప్రధానంగా వేరు ప్రాంతంలో నీరు నిలవడం వల్ల ఆక్సిజన్ లోపం లేదా నత్రజని/మెగ్నీషియం పోషక లోపం వల్ల జరిగే అవకాశం ఉంది."
+            )
+            return AIResponse(
+                answer_text=(
+                    f"{cause_summary} వెంటనే చేయవలసిన సురక్షిత చర్యలు: 1) పొలంలో అదనపు నీరు బయటకు పోయేలా కాలువలు తీసి, నేల పై పొర ఆరే వరకు తదుపరి నీరు ఆపండి. "
+                    "2) ఆకుల కింద తెల్లదోమ లేదా పేనుబంక ఉందో గమనించండి. 3) పసుపు పెరిగితే క్రాప్ డాక్టర్‌లో ఫోటో అప్‌లోడ్ చేయండి లేదా స్థానిక KVK అధికారితో నేల పరీక్ష ఆధారిత పోషక మోతాదును నిర్ధారించుకోండి."
+                ),
+                intent="crop_health",
+                follow_up_questions=["ఇప్పుడు క్రాప్ డాక్టర్‌లో ఫోటో అప్‌లోడ్ చేయాలా?", "తదుపరి నీటిపారుదల ఎప్పుడు పెట్టాలి?"],
+                confidence_note="జాగ్రత్తగా పరిమిత అంచనా (Rule-based Fallback) — కచ్చితమైన నిర్ధారణకు ఫోటో లేదా KVK పరీక్ష అవసరం.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            cause_summary = (
+                "आपकी जानकारी के अनुसार (नीचे की पत्तियां पीली होना"
+                + (" और मिट्टी में अधिक नमी रहना" if wet_soil else "")
+                + "), यह जड़ों में अधिक पानी के कारण ऑक्सीजन की कमी या नाइट्रोजन/मैग्नीशियम पोषक तत्व की कमी के संकेत हो सकते हैं।"
+            )
+            return AIResponse(
+                answer_text=(
+                    f"{cause_summary} सुरक्षित अगले कदम: 1) खेत से अतिरिक्त पानी की निकासी करें और ऊपरी मिट्टी सूखने तक अगली सिंचाई रोकें। "
+                    "2) पत्तियों के नीचे सफेद मक्खी या माहू की जांच करें। 3) बिना मिट्टी जांच या नजदीकी कृषि विज्ञान केंद्र (KVK) की सलाह के रासायनिक छिड़काव न करें।"
+                ),
+                intent="crop_health",
+                follow_up_questions=["क्या मैं क्रॉप डॉक्टर में फोटो अपलोड करूं?", "अगली सिंचाई कब करनी चाहिए?"],
+                confidence_note="सीमित प्रारंभिक मार्गदर्शन (Rule-based Fallback) — पक्की पुष्टि के लिए फोटो या KVK जांच कराएं।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+
+        moisture_phrase = "combined with prolonged soil wetness" if wet_soil else "with current watering conditions"
+        leaf_phrase = "older lower leaves yellowing first" if lower_leaves else "leaf yellowing"
+        return AIResponse(
+            answer_text=(
+                f"Based on what you shared ({leaf_phrase} {moisture_phrase}), two common possibilities are: "
+                "(1) root oxygen stress from excess moisture restricting nutrient uptake, or (2) mobile nutrient deficiency such as Nitrogen or Magnesium. "
+                "Safe next steps: First, clear field drainage and pause irrigation until the top 5–8 cm of soil dries slightly. "
+                "Second, inspect leaf undersides for whiteflies or aphids. Third, because visual symptoms overlap, upload a clear leaf photo in Crop Doctor and confirm any fertilizer or spray dose with your local KVK."
+            ),
+            intent="crop_health",
+            follow_up_questions=["Should I check irrigation timing now?", "How do I take a good Crop Doctor photo?"],
+            confidence_note="Qualified explanation from multi-turn triage (Rule-based Fallback; not a confirmed lab diagnosis).",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _crop_health_followup_summary(self, lang: str, all_user_text: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="మీరు ఇచ్చిన వివరాలకు ధన్యవాదాలు. లక్షణాలు ఒకటి కంటే ఎక్కువ కారణాల వల్ల రాగలవు కాబట్టి, దయచేసి పంట ఆకు ఫోటోను క్రాప్ డాక్టర్‌లో అప్‌లోడ్ చేసి స్థానిక KVK సలహా తీసుకోండి.",
+                intent="crop_health",
+                follow_up_questions=["నేను క్రాప్ డాక్టర్ ఉపయోగిస్తాను"],
+                confidence_note="ప్రాథమిక మార్గదర్శకం (Rule-based Fallback).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="जानकारी के लिए धन्यवाद। चूंकि कई रोगों के लक्षण एक जैसे दिख सकते हैं, कृपया क्रॉप डॉक्टर में साफ फोटो अपलोड करें और नजदीकी KVK विशेषज्ञ से पुष्टि करें।",
+                intent="crop_health",
+                follow_up_questions=["मैं क्रॉप डॉक्टर खोलूँगा"],
+                confidence_note="प्रारंभिक सलाह (Rule-based Fallback)।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="Thank you for those details. Because visual plant symptoms often overlap between nutrient stress, drainage issues, and pests, please upload a clear daylight photo in Crop Doctor and verify treatment with your local KVK before spraying.",
+            intent="crop_health",
+            follow_up_questions=["What safe prevention steps can I take today?"],
+            confidence_note="Qualified guidance (Rule-based Fallback).",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _general_crop_health(self, lang: str, question: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text=(
+                    "మీ పంట సమస్యను జాగ్రత్తగా అర్థం చేసుకోవాలనుకుంటున్నాను. ఆకుల రంగు మారడం లేదా మచ్చలు "
+                    "పోషక లోపం, శిలీంధ్ర తెగులు లేదా పురుగుల వల్ల కావచ్చు. దయచేసి పంట పేరు, వయసు మరియు లక్షణాలు చెప్పండి."
+                ),
+                intent="crop_health",
+                follow_up_questions=[
+                    "ఇది ఏ పంట మరియు ఎన్ని రోజుల పంట?",
+                    "కింది ఆకులు లేదా పై కొత్త ఆకులు ప్రభావితమయ్యాయా?",
+                    "ఇటీవల నీరు నిలిచిందా లేదా పిచికారీ చేశారా?",
+                ],
+                confidence_note="ప్రారంభ మార్గదర్శకం (Rule-based Fallback). KVK అధికారిని సంప్రదించండి.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text=(
+                    "आपकी फसल की समस्या को सही से समझने के लिए कुछ और जानकारी जरूरी है। "
+                    "पत्तियों पर दाग या मुरझाना पोषण की कमी, फफूंद रोग या कीटों के कारण हो सकता है। कृपया फसल का नाम, उम्र और लक्षण बताएं।"
+                ),
+                intent="crop_health",
+                follow_up_questions=[
+                    "यह कौन-सी फसल है और बुवाई को कितने दिन हुए हैं?",
+                    "क्या समस्या नीचे की पत्तियों पर है या ऊपर की नई पत्तियों पर?",
+                    "क्या आपने हाल ही में खाद या पानी दिया है?",
+                ],
+                confidence_note="प्रारंभिक सलाह (Rule-based Fallback)।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text=(
+                "To give safe crop-health guidance without guessing, I need a bit more context about what you are seeing in the field."
+            ),
+            intent="crop_health",
+            follow_up_questions=[
+                "Which crop is affected and how many days old is it?",
+                "Are symptoms on lower leaves, upper leaves, or stems?",
+                "Is this affecting a few plants or the whole field?",
+            ],
+            confidence_note="Safe advisory only (Rule-based Fallback); verify treatments with local KVK.",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _irrigation_advice(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text=(
+                    "నీటిపారుదల సలహా మీ పంట దశ, నేల రకం మరియు రాబోయే వర్షపు సూచనపై ఆధారపడి ఉంటుంది. "
+                    "ఉదయం లేదా సాయంత్రం నీరు పెట్టడం వల్ల ఆవిరి నష్టం తగ్గుతుంది."
+                ),
+                intent="irrigation",
+                follow_up_questions=["మీరు ఏ పంట పండిస్తున్నారు?", "మీ పొలం నల్ల రేగడి నేలా లేదా ఎర్ర నేలా?", "డ్రిప్ లేదా కాలువ నీరు ఉపయోగిస్తున్నారా?"],
+                confidence_note="వాతావరణ ఆధారిత సాధారణ సూచన (Rule-based Fallback).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text=(
+                    "सिंचाई की सही योजना आपकी फसल की अवस्था, मिट्टी के प्रकार और बारिश के पूर्वानुमान पर निर्भर करती है। "
+                    "सुबह या शाम को सिंचाई करने से पानी की बचत होती है।"
+                ),
+                intent="irrigation",
+                follow_up_questions=["आपकी फसल कौन-सी है?", "मिट्टी काली, दोमट या रेतीली है?", "सिंचाई का तरीका क्या है (ड्रिप, फव्वारा या क्यारी)?"],
+                confidence_note="सामान्य सिंचाई मार्गदर्शन (Rule-based Fallback)।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text=(
+                "Good irrigation timing depends on your crop stage, soil water-holding capacity, and upcoming rainfall. "
+                "Irrigating early morning or late evening reduces evaporation loss. Open Irrigation Advisor for a weather-adjusted schedule."
+            ),
+            intent="irrigation",
+            follow_up_questions=["What crop and growth stage is in the field?", "Is your soil black clay, loamy, or sandy?"],
+            confidence_note="General irrigation principle (Rule-based Fallback).",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _weather_advice(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="మీ ప్రాంతపు తాజా వాతావరణం, వర్ష సూచన మరియు పిచికారీ హెచ్చరికలను 'వాతావరణ సమాచారం' విభాగంలో చూడవచ్చు.",
+                intent="weather",
+                follow_up_questions=["మీ జిల్లా పేరు చెబుతారా?"],
+                confidence_note="లైవ్ Open-Meteo వాతావరణ డేటా.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="आपके क्षेत्र का ताजा मौसम, बारिश का पूर्वानुमान और छिड़काव अलर्ट 'मौसम की जानकारी' में उपलब्ध हैं।",
+                intent="weather",
+                follow_up_questions=["कृपया अपने जिले का नाम बताएं।"],
+                confidence_note="लाइव Open-Meteo मौसम सेवा।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="You can view live temperature, humidity, wind, rainfall forecast, and spraying alerts in Weather Intelligence.",
+            intent="weather",
+            follow_up_questions=["Would you like me to check weather for a specific district?"],
+            confidence_note="Uses Open-Meteo live weather feed when online.",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _market_advice(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="పంటల మండి ధరలను చూడటానికి 'మండి ధరలు' విభాగంలో మీ పంట మరియు మార్కెట్‌ను ఎంచుకోండి.",
+                intent="market_price",
+                follow_up_questions=["మీరు ఏ పంట ధర తెలుసుకోవాలి?"],
+                confidence_note="అందుబాటులో ఉన్న మండి డేటాను మాత్రమే చూపుతుంది.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="फसलों के मंडी भाव देखने के लिए 'मंडी भाव' अनुभाग में अपनी फसल और मंडी चुनें।",
+                intent="market_price",
+                follow_up_questions=["आप किस फसल का भाव जानना चाहते हैं?"],
+                confidence_note="केवल सत्यापित या स्पष्ट चिह्नित संदर्भ भाव।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="Open Mandi Prices to select your crop and nearby market. Live Agmarknet feeds and demonstration data are clearly separated.",
+            intent="market_price",
+            follow_up_questions=["Which crop and market are you checking today?"],
+            confidence_note="AgriVoice never fabricates live market prices.",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _fertilizer_advice(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="ఎరువుల వాడకం నేల పరీక్ష (సాయిల్ హెల్త్ కార్డ్) మరియు పంట దశపై ఆధారపడి ఉండాలి. నత్రజనిని విడతలుగా వేయడం ఉత్తమం.",
+                intent="fertilizer",
+                follow_up_questions=["మీరు ఏ పంటకు ఎరువు వేయాలి?", "ఇటీవల నేల పరీక్ష చేయించారా?"],
+                confidence_note="సాయిల్ హెల్త్ కార్డ్ లేదా KVK సలహా పాటించండి.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="उर्वरक का उपयोग मिट्टी की जांच (सॉइल हेल्थ कार्ड) और फसल की अवस्था के अनुसार करना चाहिए। नाइट्रोजन को किस्तों में देना अधिक लाभकारी है।",
+                intent="fertilizer",
+                follow_up_questions=["आप किस फसल के लिए खाद पूछ रहे हैं?", "क्या आपने मिट्टी की जांच करवाई है?"],
+                confidence_note="सही मात्रा के लिए मृदा स्वास्थ्य कार्ड या कृषि अधिकारी से सलाह लें।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="Fertilizer timing works best when guided by a Soil Health Card and crop growth stage. Splitting nitrogen across basal and active stages improves uptake.",
+            intent="fertilizer",
+            follow_up_questions=["Which crop and growth stage are you planning fertilizer for?", "Have you done a recent soil test?"],
+            confidence_note="General best practice (Rule-based Fallback).",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _scheme_advice(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="PM-KISAN, PMFBY, KCC మరియు సాయిల్ హెల్త్ కార్డ్ పథకాల అర్హత మరియు అధికారిక లింక్‌లను 'ప్రభుత్వ పథకాలు'లో చూడండి.",
+                intent="govt_scheme",
+                follow_up_questions=["మీరు ఏ పథకం గురించి తెలుసుకోవాలి?"],
+                confidence_note="అధికారిక .gov.in లింక్‌లు మరియు చివరి ధృవీకరణ తేదీతో.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="PM-KISAN, PMFBY, KCC और मृदा स्वास्थ्य कार्ड की पात्रता व आवेदन लिंक 'सरकारी योजनाएं' में देखें।",
+                intent="govt_scheme",
+                follow_up_questions=["आप किस योजना के बारे में जानना चाहते हैं?"],
+                confidence_note="सत्यापित सरकारी स्रोत और अंतिम जांच तिथि के साथ।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="Check Government Schemes for PM-KISAN, PMFBY Crop Insurance, KCC, Soil Health Card, and PMKSY with official .gov.in links and verification dates.",
+            intent="govt_scheme",
+            follow_up_questions=["Which scheme are you looking to apply for?"],
+            confidence_note="Includes last-verified timestamps.",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _cultivation_advice(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="విత్తన ఎంపిక, నేల తయారీ మరియు కోత పద్ధతుల కోసం 'వ్యవసాయ పరిజ్ఞానం' విభాగాన్ని చూడండి లేదా మీ పంట పేరు చెప్పండి.",
+                intent="cultivation",
+                follow_up_questions=["మీరు ఏ పంట సాగు గురించి తెలుసుకోవాలి?"],
+                confidence_note="సాధారణ సాగు మార్గదర్శకం (Rule-based Fallback).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="बीज चयन, खेत की तैयारी और कटाई की जानकारी के लिए 'खेती ज्ञान' देखें या फसल का नाम बताएं।",
+                intent="cultivation",
+                follow_up_questions=["आप किस फसल की खेती के बारे में पूछना चाहते हैं?"],
+                confidence_note="सामान्य कृषि मार्गदर्शन (Rule-based Fallback)।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="Explore seed selection, soil preparation, harvesting, and storage in Farming Knowledge, or tell me which crop you are growing.",
+            intent="cultivation",
+            follow_up_questions=["Which crop and season are you planning for?"],
+            confidence_note="General cultivation guidance (Rule-based Fallback).",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+    def _general_greeting_or_help(self, lang: str) -> AIResponse:
+        if lang == "te":
+            return AIResponse(
+                answer_text="నమస్కారం! నేను అగ్రివాయిస్ AI. పంట ఆరోగ్యం, వాతావరణం, నీటిపారుదల, మండి ధరలు లేదా ప్రభుత్వ పథకాల గురించి మీ భాషలో నన్ను అడగవచ్చు.",
+                intent="general",
+                follow_up_questions=["మీ పొలంలో ప్రస్తుతం ఏ పంట ఉంది?", "మీకు పంట తెగులు, వాతావరణం లేదా మండి ధరలో సహాయం కావాలా?"],
+                confidence_note="ఆఫ్‌లైన్/రిఫరెన్స్ నియమ ఆధారిత సహాయం (Rule-based Fallback).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        if lang == "hi":
+            return AIResponse(
+                answer_text="नमस्कार! मैं एग्रीवॉइस AI हूँ। आप मुझसे फसल रोग, मौसम, सिंचाई, मंडी भाव या सरकारी योजनाओं के बारे में अपनी भाषा में पूछ सकते हैं।",
+                intent="general",
+                follow_up_questions=["आपके खेत में अभी कौन-सी फसल लगी है?", "आज आपको किस विषय में मदद चाहिए?"],
+                confidence_note="नियम-आधारित कृषि सहायता (Rule-based Fallback)।",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
+        return AIResponse(
+            answer_text="Namaskaram! I am AgriVoice AI, your farming companion. Ask me about crop diseases, weather, irrigation, fertilizers, mandi prices, or government schemes.",
+            intent="general",
+            follow_up_questions=["Which crop are you growing right now?", "Would you like help with crop health, weather, irrigation, or schemes?"],
+            confidence_note="Interactive farming assistant (Rule-based Fallback).",
+            provider_used="rule_based_agronomy",
+            is_live_ai=False,
+        )
+
+
+class ConfigurableAIProvider:
+    """Routes AI text & vision requests to configured cloud LLM with retry/backoff or safe local fallback."""
+
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.fallback = RuleBasedAgriEngine()
+
+    def _active_text_provider(self) -> str:
+        pref = self.settings.AI_PROVIDER.lower().strip()
+        if pref == "rule_based":
+            return "rule_based"
+        if pref == "gemini" and self.settings.GEMINI_API_KEY:
+            return "gemini"
+        if pref == "openai" and self.settings.OPENAI_API_KEY:
+            return "openai"
+        if pref == "sarvam" and self.settings.SARVAM_API_KEY:
+            return "sarvam"
+        if pref == "auto":
+            if self.settings.GEMINI_API_KEY:
+                return "gemini"
+            if self.settings.OPENAI_API_KEY:
+                return "openai"
+            if self.settings.SARVAM_API_KEY:
+                return "sarvam"
+        return "rule_based"
+
+    async def _post_with_retry(
+        self,
+        url: str,
+        *,
+        headers: Optional[dict[str, str]] = None,
+        params: Optional[dict[str, str]] = None,
+        json_body: dict[str, Any],
+        timeout: float = 20.0,
+    ) -> dict[str, Any]:
+        last_exc: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    resp = await client.post(url, headers=headers, params=params, json=json_body)
+                    if resp.status_code >= 500 and attempt == 0:
+                        await asyncio.sleep(0.6)
+                        continue
+                    resp.raise_for_status()
+                    return resp.json()
+            except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                last_exc = exc
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+            except Exception as exc:
+                last_exc = exc
+                break
+        assert last_exc is not None
+        raise last_exc
+
+    async def generate_answer(
+        self,
+        question: str,
+        language_code: str,
+        history: Optional[list[dict[str, str]]] = None,
+        context: Optional[dict[str, Any]] = None,
+    ) -> AIResponse:
+        provider = self._active_text_provider()
+        if provider == "rule_based":
+            return self.fallback.answer(question, language_code, history=history, context=context)
+
+        lang_spec = get_language_spec(language_code)
+        system_prompt = SYSTEM_PROMPT_TEMPLATE.format(
+            language_name=lang_spec.name_en,
+            language_code=lang_spec.code,
+        )
+        history_text = ""
+        if history:
+            recent = history[-8:]
+            history_text = "\n".join(f"{h['role'].upper()}: {h['message_text']}" for h in recent)
+        user_prompt = (
+            f"Recent conversation:\n{history_text}\n\n"
+            f"Farmer context: {json.dumps(context or {}, ensure_ascii=False)}\n"
+            f"Farmer question: {question}"
+        )
+
+        try:
+            if provider == "gemini":
+                data = await self._call_gemini_text(system_prompt, user_prompt)
+            elif provider == "openai":
+                data = await self._call_openai_text(system_prompt, user_prompt)
+            elif provider == "sarvam":
+                data = await self._call_sarvam_text(system_prompt, user_prompt)
+            else:
+                data = None
+
+            if data and data.get("answer_text"):
+                return AIResponse(
+                    answer_text=str(data["answer_text"]),
+                    intent=str(data.get("intent", "general")),
+                    follow_up_questions=[str(x) for x in data.get("follow_up_questions", [])[:4]],
+                    confidence_note=str(data.get("confidence_note", "AI guidance; verify locally.")),
+                    provider_used=provider,
+                    is_live_ai=True,
+                )
+        except Exception as exc:
+            logger.warning("External AI provider '%s' failed (%s); falling back safely.", provider, exc)
+
+        return self.fallback.answer(question, language_code, history=history, context=context)
+
+    async def _call_gemini_text(self, system_prompt: str, user_prompt: str) -> Optional[dict[str, Any]]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.settings.GEMINI_MODEL}:generateContent"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+        }
+        body = await self._post_with_retry(url, params={"key": self.settings.GEMINI_API_KEY}, json_body=payload)
+        text = body["candidates"][0]["content"]["parts"][0]["text"]
+        return _extract_json_block(text)
+
+    async def _call_openai_text(self, system_prompt: str, user_prompt: str) -> Optional[dict[str, Any]]:
+        url = "https://api.openai.com/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {self.settings.OPENAI_API_KEY}"}
+        payload = {
+            "model": self.settings.OPENAI_MODEL,
+            "temperature": 0.3,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        body = await self._post_with_retry(url, headers=headers, json_body=payload)
+        text = body["choices"][0]["message"]["content"]
+        return _extract_json_block(text)
+
+    async def _call_sarvam_text(self, system_prompt: str, user_prompt: str) -> Optional[dict[str, Any]]:
+        url = "https://api.sarvam.ai/v1/chat/completions"
+        headers = {"api-subscription-key": self.settings.SARVAM_API_KEY}
+        payload = {
+            "model": "sarvam-m",
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        body = await self._post_with_retry(url, headers=headers, json_body=payload)
+        text = body["choices"][0]["message"]["content"]
+        return _extract_json_block(text)
+
+    async def analyze_crop_image(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        crop_type: Optional[str],
+        crop_age_days: Optional[int],
+        symptoms: Optional[str],
+        affected_area: Optional[str],
+        language_code: str,
+    ) -> Optional[VisionAnalysisResult]:
+        provider = self._active_text_provider()
+        if provider not in ("gemini", "openai"):
+            return None
+
+        lang_spec = get_language_spec(language_code)
+        prompt = (
+            f"Analyze this crop photograph carefully for a farmer in India. Respond in {lang_spec.name_en} ({lang_spec.code}).\n"
+            f"Farmer metadata: crop_type={crop_type or 'unknown'}, crop_age_days={crop_age_days or 'unknown'}, "
+            f"reported_symptoms={symptoms or 'none'}, affected_area={affected_area or 'unknown'}.\n"
+            "STRICT RULES:\n"
+            "- NEVER present a confirmed diagnosis; always list possible causes with uncertainty.\n"
+            "- NEVER recommend pesticide dosages or restricted chemicals.\n"
+            "- If image is blurry, not a crop/leaf, or uncertain, set confidence_level='low' and recommend_expert=true.\n"
+            "Return JSON with keys: possible_causes (list of {name, likelihood, reasoning}), "
+            "confidence_level ('low'|'medium'|'high'), confidence_score (0.0-1.0), "
+            "follow_up_questions (list of strings), safe_next_steps (list of strings), "
+            "prevention_guidance (list of strings), recommend_expert (boolean)."
+        )
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        try:
+            if provider == "gemini":
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.settings.GEMINI_MODEL}:generateContent"
+                payload = {
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [
+                                {"text": prompt},
+                                {"inlineData": {"mimeType": mime_type, "data": b64}},
+                            ],
+                        }
+                    ],
+                    "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+                }
+                body = await self._post_with_retry(
+                    url, params={"key": self.settings.GEMINI_API_KEY}, json_body=payload, timeout=25.0
+                )
+                text = body["candidates"][0]["content"]["parts"][0]["text"]
+            else:
+                url = "https://api.openai.com/v1/chat/completions"
+                headers = {"Authorization": f"Bearer {self.settings.OPENAI_API_KEY}"}
+                payload = {
+                    "model": self.settings.OPENAI_MODEL,
+                    "temperature": 0.2,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
+                            ],
+                        }
+                    ],
+                }
+                body = await self._post_with_retry(url, headers=headers, json_body=payload, timeout=25.0)
+                text = body["choices"][0]["message"]["content"]
+
+            parsed = _extract_json_block(text)
+            if not parsed:
+                return None
+            score = float(parsed.get("confidence_score", 0.45))
+            level = str(parsed.get("confidence_level", "low")).lower()
+            if level not in ("low", "medium", "high"):
+                level = "low"
+            return VisionAnalysisResult(
+                possible_causes=parsed.get("possible_causes", []),
+                confidence_level=level,
+                confidence_score=max(0.0, min(1.0, score)),
+                follow_up_questions=[str(x) for x in parsed.get("follow_up_questions", [])[:4]],
+                safe_next_steps=[str(x) for x in parsed.get("safe_next_steps", [])],
+                prevention_guidance=[str(x) for x in parsed.get("prevention_guidance", [])],
+                recommend_expert=bool(parsed.get("recommend_expert", True)) or level == "low",
+                provider_used=f"{provider}_vision",
+                is_live_ai=True,
+            )
+        except Exception as exc:
+            logger.warning("Vision AI provider '%s' failed: %s", provider, exc)
+            return None

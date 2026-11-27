@@ -1,0 +1,90 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-agrivoice_db}
+      MYSQL_USER: ${MYSQL_USER:-agrivoice}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD must be set}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ../backend/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u$$MYSQL_USER", "-p$$MYSQL_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mysql-backup:
+    image: mysql:8.0
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-agrivoice_db}
+      MYSQL_USER: ${MYSQL_USER:-agrivoice}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD must be set}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - mysql_backups:/backups
+      - ./backup-mysql.sh:/usr/local/bin/backup-mysql.sh:ro
+    entrypoint: ["/bin/sh", "-c", "while true; do /usr/local/bin/backup-mysql.sh; sleep 86400; done"]
+
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    env_file:
+      - ../backend/.env
+    environment:
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-agrivoice}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-agrivoice_db}?charset=utf8mb4
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - upload_data:/app/uploads
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  health-monitor:
+    image: curlimages/curl:8.10.1
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      HEALTH_URL: http://backend:8000/health/ready
+      HEALTH_INTERVAL_SECONDS: 60
+    volumes:
+      - ./health-monitor.sh:/usr/local/bin/health-monitor.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/health-monitor.sh"]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+      - certbot_webroot:/var/www/certbot:ro
+
+volumes:
+  mysql_data:
+  mysql_backups:
+  upload_data:
+  certbot_webroot:

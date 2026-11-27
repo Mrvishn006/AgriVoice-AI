@@ -1,0 +1,386 @@
+from datetime import datetime
+from typing import Any, Optional
+from pydantic import BaseModel, EmailStr, Field
+
+
+# --- Auth ---
+class RegisterRequest(BaseModel):
+    phone_number: str = Field(..., min_length=8, max_length=20)
+    pin: str = Field(..., min_length=4, max_length=32)
+    full_name: str = Field(default="Farmer", min_length=1, max_length=120)
+    preferred_language: str = Field(default="te", max_length=16)
+    email: Optional[EmailStr] = None
+    village: Optional[str] = Field(default=None, max_length=120)
+    district: Optional[str] = Field(default=None, max_length=120)
+    state: Optional[str] = Field(default=None, max_length=100)
+
+
+class LoginRequest(BaseModel):
+    phone_number: Optional[str] = Field(default=None, min_length=8, max_length=20)
+    email: Optional[EmailStr] = None
+    pin: str = Field(..., min_length=4, max_length=32)
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user_id: int
+    full_name: str
+    preferred_language: str
+    email: Optional[str] = None
+    email_verified: bool = False
+
+
+# --- Languages ---
+class LanguageInfo(BaseModel):
+    code: str
+    bcp47_locale: str
+    name_en: str
+    native_name: str
+    is_scheduled_indian: bool
+    priority_tested: bool
+    ui_localized: bool
+    speech_support_note: str
+
+
+# --- Profile & Preferences ---
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, max_length=120)
+    email: Optional[EmailStr] = None
+    village: Optional[str] = Field(default=None, max_length=120)
+    district: Optional[str] = Field(default=None, max_length=120)
+    state: Optional[str] = Field(default=None, max_length=100)
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    preferred_language: Optional[str] = Field(default=None, max_length=16)
+    voice_speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
+    auto_speak_responses: Optional[bool] = None
+    primary_crops: Optional[list[str]] = None
+    soil_type: Optional[str] = Field(default=None, max_length=60)
+    irrigation_method: Optional[str] = Field(default=None, max_length=60)
+    location_consent: Optional[bool] = None
+    camera_consent: Optional[bool] = None
+    mic_consent: Optional[bool] = None
+
+
+class UserProfileResponse(BaseModel):
+    user_id: int
+    phone_number: str
+    email: Optional[str] = None
+    email_verified: bool = False
+    full_name: str
+    village: Optional[str]
+    district: Optional[str]
+    state: Optional[str]
+    latitude: Optional[float]
+    longitude: Optional[float]
+    preferred_language: str
+    voice_speed: float
+    auto_speak_responses: bool
+    primary_crops: list[str]
+    soil_type: Optional[str]
+    irrigation_method: Optional[str]
+    location_consent: bool
+    camera_consent: bool
+    mic_consent: bool
+
+
+# --- Email, OTP, Password Reset & Notifications ---
+class EmailVerificationRequest(BaseModel):
+    email: Optional[EmailStr] = None
+
+
+class EmailVerificationVerifyRequest(BaseModel):
+    email: Optional[EmailStr] = None
+    otp_code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class LoginOtpRequest(BaseModel):
+    email: EmailStr
+
+
+class LoginOtpVerifyRequest(BaseModel):
+    email: EmailStr
+    otp_code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    email: EmailStr
+    reset_token: str = Field(..., min_length=12, max_length=256)
+    new_pin: str = Field(..., min_length=4, max_length=32)
+
+
+class EmailActionResponse(BaseModel):
+    status: str
+    message: str
+    delivery_status: Optional[str] = None
+    cooldown_seconds: Optional[int] = None
+    expiry_minutes: Optional[int] = None
+    email_verified: Optional[bool] = None
+
+
+class EmailStatusResponse(BaseModel):
+    email: Optional[str] = None
+    email_verified: bool = False
+    provider_configured: bool = False
+
+
+class NotificationPreferencesResponse(BaseModel):
+    advisories_enabled: bool
+    announcements_enabled: bool
+    feature_updates_enabled: bool
+    account_updates_enabled: bool
+    security_alerts_enabled: bool = True
+
+
+class NotificationPreferencesUpdateRequest(BaseModel):
+    advisories_enabled: Optional[bool] = None
+    announcements_enabled: Optional[bool] = None
+    feature_updates_enabled: Optional[bool] = None
+    account_updates_enabled: Optional[bool] = None
+
+
+class SendAppNotificationRequest(BaseModel):
+    category: str = Field(
+        default="advisory",
+        pattern="^(advisory|announcement|feature_update|account_update|service_update)$",
+    )
+    title: str = Field(..., min_length=3, max_length=180)
+    body: str = Field(..., min_length=3, max_length=2000)
+
+
+# --- Assistant / Voice ---
+class AssistantAskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    language_code: str = Field(default="en", max_length=16)
+    session_id: Optional[str] = Field(default=None, max_length=64)
+    input_mode: str = Field(default="voice", pattern="^(voice|text)$")
+
+
+class AssistantAskResponse(BaseModel):
+    session_id: str
+    language_code: str
+    bcp47_locale: str
+    answer_text: str
+    intent: str
+    follow_up_questions: list[str]
+    confidence_note: str
+    provider_used: str
+    is_live_ai: bool = False
+    created_at: datetime
+
+
+class ConversationItem(BaseModel):
+    id: int
+    session_id: str
+    role: str
+    language_code: str
+    message_text: str
+    input_mode: str
+    intent: Optional[str]
+    follow_up_questions: list[str]
+    confidence_note: Optional[str]
+    created_at: datetime
+
+
+class SpeechTranscribeResponse(BaseModel):
+    transcript: str
+    detected_language: str
+    confidence: Optional[float]
+    provider_used: str
+    is_available: bool
+    message: str
+
+
+# --- Crop Doctor ---
+class PossibleCause(BaseModel):
+    name: str
+    likelihood: str
+    reasoning: str
+
+
+class CropDoctorResponse(BaseModel):
+    analysis_id: int
+    crop_type: Optional[str]
+    crop_age_days: Optional[int]
+    possible_causes: list[PossibleCause]
+    confidence_level: str
+    confidence_score: float
+    follow_up_questions: list[str]
+    safe_next_steps: list[str]
+    prevention_guidance: list[str]
+    recommend_expert: bool
+    disclaimer: str
+    provider_used: str
+    is_live_ai: bool = False
+    created_at: datetime
+
+
+# --- Crops & Alerts ---
+class CropInfoItem(BaseModel):
+    crop_key: str
+    name_en: str
+    name_te: Optional[str]
+    name_hi: Optional[str]
+    season: str
+    water_requirement_mm: Optional[str]
+    ideal_soil: Optional[str]
+    common_diseases: list[str]
+    cultivation_summary: Optional[str]
+
+
+class UserAlertItem(BaseModel):
+    id: int
+    alert_type: str
+    severity: str
+    title: str
+    message: str
+    language_code: str
+    is_read: bool
+    created_at: datetime
+
+
+class CreateAlertRequest(BaseModel):
+    alert_type: str = Field(default="irrigation", max_length=40)
+    severity: str = Field(default="info", max_length=20)
+    title: str = Field(..., min_length=2, max_length=180)
+    message: str = Field(..., min_length=2, max_length=1000)
+    language_code: str = Field(default="en", max_length=16)
+
+
+# --- Weather ---
+class HourlyForecastItem(BaseModel):
+    time: str
+    temperature_c: float
+    precipitation_probability_pct: Optional[float] = None
+    precipitation_mm: float = 0.0
+    condition: str
+
+
+class ForecastDay(BaseModel):
+    date: str
+    temp_max_c: float
+    temp_min_c: float
+    rain_mm: float
+    precipitation_probability_max_pct: Optional[float] = None
+    condition: str
+
+
+class FarmingAlertItem(BaseModel):
+    type: str
+    severity: str
+    title: str
+    message: str
+
+
+class GeocodedLocationItem(BaseModel):
+    name: str
+    admin1: Optional[str] = None
+    admin2: Optional[str] = None
+    country: Optional[str] = None
+    latitude: float
+    longitude: float
+
+
+class WeatherResponse(BaseModel):
+    location_name: str
+    latitude: float
+    longitude: float
+    temperature_c: float
+    apparent_temperature_c: Optional[float] = None
+    humidity_pct: float
+    wind_speed_kmh: float
+    wind_direction_deg: Optional[float] = None
+    wind_direction_cardinal: Optional[str] = None
+    rainfall_mm: float
+    precipitation_probability_pct: Optional[float] = None
+    condition: str
+    hourly_forecast: list[HourlyForecastItem] = Field(default_factory=list)
+    forecast: list[ForecastDay]
+    farming_alerts: list[FarmingAlertItem]
+    data_source: str
+    is_live: bool
+    is_cached: bool
+    last_updated: str
+
+
+# --- Mandi ---
+class MandiPriceItem(BaseModel):
+    commodity: str
+    variety: Optional[str]
+    market_name: str
+    district: str
+    state: str
+    min_price_inr: float
+    max_price_inr: float
+    modal_price_inr: float
+    unit: str
+    price_date: str
+    data_source: str
+    is_live: bool
+    is_demo: bool
+
+
+class MandiPriceResponse(BaseModel):
+    items: list[MandiPriceItem]
+    is_live: bool
+    is_demo: bool
+    data_source: str
+    notice: str
+    last_updated: str
+
+
+# --- Irrigation ---
+class IrrigationAdviceRequest(BaseModel):
+    crop: str = Field(default="", max_length=100)
+    soil_type: str = Field(default="", max_length=60)
+    irrigation_method: str = Field(default="", max_length=60)
+    growth_stage: str = Field(default="vegetative", max_length=60)
+    location_name: Optional[str] = Field(default=None, max_length=120)
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    language_code: str = Field(default="en", max_length=16)
+
+
+class IrrigationAdviceResponse(BaseModel):
+    recommendation: str
+    action_status: str  # irrigate_today | delay_rain_expected | light_irrigation | monitor | insufficient_info
+    next_window: str
+    estimated_water_note: str
+    reasons: list[str]
+    weather_considered: Optional[dict[str, Any]]
+    water_saving_tips: list[str]
+    sufficient_info: bool = True
+    missing_fields: list[str] = Field(default_factory=list)
+
+
+# --- Farming Knowledge ---
+class KnowledgeArticle(BaseModel):
+    id: str
+    category: str
+    category_label: str
+    title: str
+    summary: str
+    key_steps: list[str]
+    crops_applicable: list[str]
+    language_code: str = "en"
+
+
+# --- Government Schemes ---
+class GovernmentScheme(BaseModel):
+    id: str
+    name: str
+    short_name: str
+    ministry_or_state: str
+    category: str
+    summary: str
+    eligibility: list[str]
+    benefits: list[str]
+    required_documents: list[str]
+    application_steps: list[str]
+    official_url: str
+    last_verified: str

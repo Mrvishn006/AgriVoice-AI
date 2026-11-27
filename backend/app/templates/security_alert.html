@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security Notification - {{APP_NAME}}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f8f4;font-family:Arial,Helvetica,sans-serif;color:#1a241b;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f8f4;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #dce6dc;">
+          <tr>
+            <td style="background-color:#1b5e20;padding:22px 28px;">
+              <h1 style="margin:0;color:#ffffff;font-size:21px;">{{APP_NAME}} Security Alert</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px;">
+              <p style="margin:0 0 12px 0;font-size:15px;">Namaskaram, <strong>{{USER_NAME}}</strong>,</p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#fff3e0;border-left:4px solid #e65100;border-radius:6px;margin:14px 0;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <p style="margin:0 0 6px 0;font-size:15px;font-weight:bold;color:#e65100;">{{EVENT_TITLE}}</p>
+                    <p style="margin:0 0 6px 0;font-size:14px;line-height:20px;color:#1a241b;">{{EVENT_DETAILS}}</p>
+                    <p style="margin:0;font-size:12px;color:#4e5d50;">Time (UTC): {{EVENT_TIME}}</p>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:14px 0 0 0;font-size:14px;line-height:21px;color:#2b3a2d;">
+                If this activity was done by you, no further action is needed. If you do not recognize it, reset your PIN immediately inside {{APP_NAME}}.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f0f4f0;padding:16px 28px;border-top:1px solid #dce6dc;text-align:center;">
+              <p style="margin:0;font-size:12px;color:#4e5d50;">Essential security notifications are always enabled to protect your {{APP_NAME}} account.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

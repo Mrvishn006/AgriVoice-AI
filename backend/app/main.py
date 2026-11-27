@@ -1,0 +1,166 @@
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import logging
+import os
+import time
+
+import httpx
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from app.api.v1.router import api_router
+from app.core.config import get_settings
+from app.core.email_config import get_email_config
+from app.core.logging_config import setup_logging
+from app.db.database import SessionLocal, init_db
+from app.db.seed import seed_initial_data
+from app.providers.ai_provider import ConfigurableAIProvider
+
+settings = get_settings()
+setup_logging(debug=settings.DEBUG)
+logger = logging.getLogger(__name__)
+
+APP_VERSION = "1.0.0"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Starting %s (env=%s)", settings.APP_NAME, settings.APP_ENV)
+    init_db()
+    with SessionLocal() as db:
+        seed_initial_data(db)
+    settings.upload_path  # ensure upload directory exists
+    yield
+    logger.info("Shutting down %s", settings.APP_NAME)
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version=APP_VERSION,
+    description="Multilingual AI Agricultural Assistant Backend for AgriVoice AI Android App",
+    lifespan=lifespan,
+)
+
+cors_origins = settings.cors_origin_list
+allow_wildcard = cors_origins == ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=not allow_wildcard,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
+)
+
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+
+
+def reset_rate_limiter() -> None:
+    _rate_buckets.clear()
+
+
+@app.middleware("http")
+async def sliding_window_rate_limit(request: Request, call_next):
+    if not request.url.path.startswith("/api/v1/"):
+        return await call_next(request)
+    limit = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "180"))
+    if limit <= 0:
+        return await call_next(request)
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    bucket = _rate_buckets[client_ip]
+    cutoff = now - 60.0
+    while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        retry_after = max(1, int(60 - (now - bucket[0])))
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(retry_after)},
+            content={"detail": "Too many requests. Please retry shortly."},
+        )
+    bucket.append(now)
+    return await call_next(request)
+
+app.include_router(api_router)
+
+
+@app.get("/health", tags=["Health"])
+def health_check():
+    return {
+        "status": "ok",
+        "service": settings.APP_NAME,
+        "version": APP_VERSION,
+        "database_backend": "mysql" if settings.is_mysql else "sqlite",
+    }
+
+
+@app.get("/health/live", tags=["Health"])
+def liveness_check():
+    return {
+        "status": "live",
+        "version": APP_VERSION,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.get("/health/ready", tags=["Health"])
+async def readiness_check():
+    """Safe dependency readiness check without exposing secrets or connection strings."""
+    db_status = "error"
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+            db_status = "ok"
+    except Exception as exc:
+        logger.error("Readiness DB check failed: %s", exc)
+
+    storage_status = "ok"
+    try:
+        probe = settings.upload_path / ".ready_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+    except Exception as exc:
+        logger.error("Readiness storage check failed: %s", exc)
+        storage_status = "error"
+
+    active_ai = ConfigurableAIProvider()._active_text_provider()
+    ai_status = "fallback_rule_based" if active_ai == "rule_based" else f"configured:{active_ai}"
+
+    weather_status = "unreachable"
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            r = await client.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={"latitude": 20.59, "longitude": 78.96, "current": "temperature_2m"},
+            )
+            if r.status_code == 200:
+                weather_status = "reachable"
+    except Exception as exc:
+        logger.warning("Readiness weather probe failed: %s", exc)
+        weather_status = "unreachable"
+
+    market_status = "live_agmarknet" if bool(settings.DATA_GOV_API_KEY.strip()) else "demo_reference_only"
+    email_status = "configured" if get_email_config().is_configured else "unconfigured"
+
+    overall_ready = db_status == "ok" and storage_status == "ok"
+    payload = {
+        "status": "ready" if overall_ready else "degraded",
+        "version": APP_VERSION,
+        "database_backend": "mysql" if settings.is_mysql else "sqlite",
+        "checks": {
+            "database": db_status,
+            "storage": storage_status,
+            "ai_provider": ai_status,
+            "weather_provider": weather_status,
+            "market_provider": market_status,
+            "email_provider": email_status,
+        },
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+    return JSONResponse(
+        status_code=status.HTTP_200_OK if overall_ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=payload,
+    )

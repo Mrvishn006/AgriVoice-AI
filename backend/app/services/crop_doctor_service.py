@@ -1,0 +1,264 @@
+import io
+import uuid
+from pathlib import Path
+from typing import Any, Optional
+
+from PIL import Image, UnidentifiedImageError
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.db.models import CropAnalysisRecord, User
+from app.providers.ai_provider import ConfigurableAIProvider, VisionAnalysisResult
+from app.providers.languages import get_language_spec
+
+
+DISCLAIMER_BY_LANG = {
+    "te": "ముఖ్య గమనిక: ఇది AI ఆధారిత ప్రాథమిక అంచనా మాత్రమే, తుది నిర్ధారణ కాదు. రసాయన మందుల మోతాదు కోసం దయచేసి మీ సమీప కృషి విజ్ఞాన కేంద్రం (KVK) లేదా వ్యవసాయ అధికారిని సంప్రదించండి.",
+    "hi": "महत्वपूर्ण सूचना: यह केवल AI आधारित प्रारंभिक जांच है, पक्का निदान नहीं। किसी भी कीटनाशक की मात्रा के लिए कृपया नजदीकी कृषि विज्ञान केंद्र (KVK) या कृषि अधिकारी से सलाह लें।",
+    "en": "Important Notice: This is a preliminary AI-assisted triage, NOT a confirmed diagnosis. Never apply chemical pesticides without consulting a local Krishi Vigyan Kendra (KVK) or certified agronomist for verified crop-specific dosages.",
+}
+
+
+def _safe_triage_fallback(
+    crop_type: Optional[str],
+    crop_age_days: Optional[int],
+    symptoms: Optional[str],
+    affected_area: Optional[str],
+    language_code: str,
+) -> VisionAnalysisResult:
+    """
+    Honest fallback when no cloud vision API key is configured.
+    Never invents a fake disease identification from a raw file; clearly sets
+    confidence_level='low' and guides the farmer with safe scouting & KVK escalation.
+    """
+    lang = get_language_spec(language_code).code
+    sym_lower = (symptoms or "").lower()
+    crop_label = crop_type or "Crop"
+
+    causes: list[dict[str, str]] = []
+    if any(k in sym_lower for k in ["yellow", "పసుపు", "पील"]):
+        causes.append(
+            {
+                "name": "Possible nutrient deficiency (Nitrogen / Magnesium) or root waterlogging",
+                "likelihood": "Possible (unverified visually)",
+                "reasoning": "Yellowing reported in symptoms; exact visual confirmation requires Vision AI key or expert inspection.",
+            }
+        )
+        causes.append(
+            {
+                "name": "Possible sucking pest stress (Whitefly / Aphids / Thrips)",
+                "likelihood": "Possible (unverified visually)",
+                "reasoning": "Sucking pests frequently cause chlorosis and curling on cotton, chilli, and vegetables.",
+            }
+        )
+    elif any(k in sym_lower for k in ["spot", "blight", "మచ్చ", "दाग", "धब्ब"]):
+        causes.append(
+            {
+                "name": "Possible fungal or bacterial leaf spot / early blight",
+                "likelihood": "Possible (unverified visually)",
+                "reasoning": "Spot symptoms reported; humid conditions increase fungal leaf spot risk.",
+            }
+        )
+    else:
+        causes.append(
+            {
+                "name": f"Visual assessment unavailable without Vision AI key ({crop_label})",
+                "likelihood": "Low confidence – requires expert or Vision AI",
+                "reasoning": "Your photo was received safely, but automated cloud vision analysis is not configured on this server.",
+            }
+        )
+
+    if lang == "te":
+        follow_ups = [
+            "ఇది ఏ పంట మరియు విత్తిన తర్వాత ఎన్ని రోజులు అయ్యాయి?",
+            "ఈ సమస్య కొత్త పై ఆకులపై ఉందా లేక పాత కింది ఆకులపై ఉందా?",
+            "పొలంలో నీరు నిలవడం లేదా వర్షం ఎక్కువగా పడటం జరిగిందా?",
+            "ఆకుల వెనుక భాగంలో చిన్న పురుగులు లేదా బూజు కనిపిస్తున్నాయా?",
+        ]
+        next_steps = [
+            "ప్రభావితమైన ఆకుల దగ్గరి ఫోటోలను మంచి వెలుతురులో తీసి దగ్గరలోని KVK / రైతు సేవా కేంద్రంలో చూపించండి.",
+            "పొలంలో మురుగునీరు నిలవకుండా కాలువలు శుభ్రం చేయండి.",
+            "నిర్ధారణ లేకుండా ఎరువులు లేదా పురుగుమందులు పిచికారీ చేయవద్దు.",
+        ]
+        prevention = [
+            "పంట మార్పిడి మరియు శుభ్రమైన విత్తనాలను ఉపయోగించండి.",
+            "పొలంలో కలుపు మొక్కలను తొలగించి గాలి ప్రసరణ ఉండేలా చూడండి.",
+            "పసుపు/నీలం అంటుకునే ట్రాప్‌లతో రసం పీల్చే పురుగులను గమనించండి.",
+        ]
+    elif lang == "hi":
+        follow_ups = [
+            "यह कौन-सी फसल है और बुवाई को कितने दिन हुए हैं?",
+            "लक्षण ऊपर की नई पत्तियों पर हैं या नीचे की पुरानी पत्तियों पर?",
+            "क्या हाल में खेत में पानी जमा हुआ था या अधिक सिंचाई हुई?",
+            "क्या पत्तियों के नीचे छोटे कीड़े या सफेद चूर्ण दिख रहा है?",
+        ]
+        next_steps = [
+            "दिन की साफ रोशनी में पास से ली गई फोटो नजदीकी कृषि विज्ञान केंद्र (KVK) या कृषि अधिकारी को दिखाएं।",
+            "यदि खेत में पानी जमा है तो जल निकासी की व्यवस्था करें।",
+            "पक्की जांच के बिना किसी रासायनिक कीटनाशक का छिड़काव न करें।",
+        ]
+        prevention = [
+            "फसल चक्र अपनाएं और प्रमाणित स्वस्थ बीज का उपयोग करें।",
+            "खेत से खरपतवार हटाएं और पौधों के बीच हवा का प्रवाह बनाए रखें।",
+            "रस चूसने वाले कीटों की निगरानी के लिए पीले/नीले स्टिकी ट्रैप लगाएं।",
+        ]
+    else:
+        follow_ups = [
+            "What is the exact crop name and how many days old is the crop?",
+            "Are the symptoms on older lower leaves or newer upper leaves?",
+            "How much of the field is affected (a few plants, patches, or whole plot)?",
+            "Have you noticed waterlogging, insects under the leaves, or recent sprayings?",
+        ]
+        next_steps = [
+            "Share clear daylight close-up photos with your local Krishi Vigyan Kendra (KVK) or State Agriculture Officer.",
+            "Ensure excess rainwater drains out of the root zone if soil is saturated.",
+            "Avoid spraying unverified pesticide mixtures until the cause is confirmed.",
+        ]
+        prevention = [
+            "Use certified disease-free seeds and follow recommended plant spacing.",
+            "Keep field bunds weed-free to reduce pest shelter.",
+            "Use yellow/blue sticky traps or pheromone traps for early pest monitoring.",
+        ]
+
+    # Slightly higher confidence only if rich metadata was supplied, still kept strictly low without Vision AI
+    score = 0.25 if (crop_type and symptoms) else 0.15
+    return VisionAnalysisResult(
+        possible_causes=causes,
+        confidence_level="low",
+        confidence_score=score,
+        follow_up_questions=follow_ups,
+        safe_next_steps=next_steps,
+        prevention_guidance=prevention,
+        recommend_expert=True,
+        provider_used="safe_triage_no_vision_key",
+    )
+
+
+class CropDoctorService:
+    """Validates uploaded crop images, runs configured vision triage, and logs records."""
+
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self.ai_provider = ConfigurableAIProvider()
+
+    async def analyze_upload(
+        self,
+        db: Session,
+        user: User,
+        image_bytes: bytes,
+        original_filename: str,
+        crop_type: Optional[str],
+        crop_age_days: Optional[int],
+        symptoms: Optional[str],
+        affected_area: Optional[str],
+        language_code: str,
+    ) -> dict[str, Any]:
+        max_bytes = self.settings.MAX_IMAGE_SIZE_MB * 1024 * 1024
+        if not image_bytes:
+            raise ValueError("Uploaded image file is empty.")
+        if len(image_bytes) > max_bytes:
+            raise ValueError(f"Image exceeds maximum allowed size of {self.settings.MAX_IMAGE_SIZE_MB} MB.")
+
+        # Verify image integrity with Pillow
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as img:
+                img.verify()
+            with Image.open(io.BytesIO(image_bytes)) as img_format_check:
+                fmt = (img_format_check.format or "JPEG").upper()
+        except (UnidentifiedImageError, Exception) as exc:
+            raise ValueError("Invalid image file. Please upload a valid JPEG or PNG crop photograph.") from exc
+
+        ext = "jpg" if fmt == "JPEG" else fmt.lower()
+        mime_type = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+        safe_name = f"user_{user.id}_{uuid.uuid4().hex}.{ext}"
+        save_path: Path = self.settings.upload_path / safe_name
+        save_path.write_bytes(image_bytes)
+
+        lang_spec = get_language_spec(language_code)
+        vision_res = await self.ai_provider.analyze_crop_image(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            crop_type=crop_type,
+            crop_age_days=crop_age_days,
+            symptoms=symptoms,
+            affected_area=affected_area,
+            language_code=lang_spec.code,
+        )
+        if vision_res is None:
+            vision_res = _safe_triage_fallback(
+                crop_type=crop_type,
+                crop_age_days=crop_age_days,
+                symptoms=symptoms,
+                affected_area=affected_area,
+                language_code=lang_spec.code,
+            )
+
+        disclaimer = DISCLAIMER_BY_LANG.get(lang_spec.code, DISCLAIMER_BY_LANG["en"])
+
+        record = CropAnalysisRecord(
+            user_id=user.id,
+            image_path=str(save_path),
+            crop_type=crop_type,
+            crop_age_days=crop_age_days,
+            reported_symptoms=symptoms,
+            affected_area=affected_area,
+            language_code=lang_spec.code,
+            possible_causes=vision_res.possible_causes,
+            confidence_level=vision_res.confidence_level,
+            confidence_score=vision_res.confidence_score,
+            follow_up_questions=vision_res.follow_up_questions,
+            safe_next_steps=vision_res.safe_next_steps,
+            prevention_guidance=vision_res.prevention_guidance,
+            recommend_expert=vision_res.recommend_expert,
+            disclaimer=disclaimer,
+            provider_used=vision_res.provider_used,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+
+        return {
+            "analysis_id": record.id,
+            "crop_type": record.crop_type,
+            "crop_age_days": record.crop_age_days,
+            "possible_causes": record.possible_causes,
+            "confidence_level": record.confidence_level,
+            "confidence_score": record.confidence_score,
+            "follow_up_questions": record.follow_up_questions or [],
+            "safe_next_steps": record.safe_next_steps,
+            "prevention_guidance": record.prevention_guidance,
+            "recommend_expert": record.recommend_expert,
+            "disclaimer": record.disclaimer,
+            "provider_used": record.provider_used,
+            "is_live_ai": vision_res.is_live_ai,
+            "created_at": record.created_at,
+        }
+
+    @staticmethod
+    def list_history(db: Session, user_id: int, limit: int = 20) -> list[dict[str, Any]]:
+        rows = (
+            db.query(CropAnalysisRecord)
+            .filter(CropAnalysisRecord.user_id == user_id)
+            .order_by(CropAnalysisRecord.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "analysis_id": r.id,
+                "crop_type": r.crop_type,
+                "crop_age_days": r.crop_age_days,
+                "possible_causes": r.possible_causes,
+                "confidence_level": r.confidence_level,
+                "confidence_score": r.confidence_score,
+                "follow_up_questions": r.follow_up_questions or [],
+                "safe_next_steps": r.safe_next_steps,
+                "prevention_guidance": r.prevention_guidance,
+                "recommend_expert": r.recommend_expert,
+                "disclaimer": r.disclaimer,
+                "provider_used": r.provider_used,
+                "is_live_ai": str(r.provider_used).endswith("_vision"),
+                "created_at": r.created_at,
+            }
+            for r in rows
+        ]

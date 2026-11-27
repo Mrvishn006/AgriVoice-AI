@@ -1,0 +1,106 @@
+package com.agrivoice.ai.data.remote
+
+import com.agrivoice.ai.BuildConfig
+import com.agrivoice.ai.data.local.UserPreferencesStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+class ApiClientProvider(private val prefsStore: UserPreferencesStore) {
+
+    companion object {
+        fun isAllowedEndpointUrl(url: String, isDebugBuild: Boolean = BuildConfig.DEBUG): Boolean {
+            val trimmed = url.trim().lowercase()
+            if (trimmed.startsWith("https://")) return true
+            return isDebugBuild && trimmed.startsWith("http://")
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tokenRef = AtomicReference("")
+    private val baseUrlRef = AtomicReference(BuildConfig.DEFAULT_BASE_URL)
+    private val serviceLock = Any()
+
+    init {
+        scope.launch {
+            prefsStore.prefsFlow.collect { snap ->
+                tokenRef.set(snap.authToken)
+                if (snap.backendBaseUrl.isNotBlank()) {
+                    baseUrlRef.set(snap.backendBaseUrl)
+                }
+            }
+        }
+    }
+
+    @Volatile
+    private var cachedBaseUrl: String = ""
+
+    @Volatile
+    private var cachedService: AgriApiService? = null
+
+    private val authInterceptor = Interceptor { chain ->
+        val token = tokenRef.get()
+        val builder = chain.request().newBuilder()
+            .addHeader("Accept", "application/json")
+        if (token.isNotBlank()) {
+            builder.addHeader("Authorization", "Bearer $token")
+        }
+        chain.proceed(builder.build())
+    }
+
+    private val loggingInterceptor = HttpLoggingInterceptor().apply {
+        redactHeader("Authorization")
+        redactHeader("Cookie")
+        level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
+    }
+
+    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .addInterceptor(authInterceptor)
+        .addInterceptor(loggingInterceptor)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun service(): AgriApiService {
+        val snap = prefsStore.getSnapshot()
+        tokenRef.set(snap.authToken)
+        val rawUrl = snap.backendBaseUrl.ifBlank { BuildConfig.DEFAULT_BASE_URL }.trim()
+        val normalized = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
+        if (!isAllowedEndpointUrl(normalized, BuildConfig.DEBUG)) {
+            throw IllegalStateException("Production builds require an HTTPS backend URL.")
+        }
+        baseUrlRef.set(normalized)
+
+        val existing = cachedService
+        if (existing != null && normalized == cachedBaseUrl) {
+            return existing
+        }
+        synchronized(serviceLock) {
+            val doubleCheck = cachedService
+            if (doubleCheck != null && normalized == cachedBaseUrl) {
+                return doubleCheck
+            }
+            val retrofit = Retrofit.Builder()
+                .baseUrl(normalized)
+                .client(okHttpClient)
+                .addConverterFactory(GsonConverterFactory.create())
+                .build()
+            val created = retrofit.create(AgriApiService::class.java)
+            cachedBaseUrl = normalized
+            cachedService = created
+            return created
+        }
+    }
+}
