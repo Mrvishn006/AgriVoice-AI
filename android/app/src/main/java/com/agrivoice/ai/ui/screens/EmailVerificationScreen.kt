@@ -77,7 +77,7 @@ fun EmailVerificationScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            AgriSectionCard(containerColor = if (uiState.emailVerified) AgriGreenSoft else MaterialTheme.colorScheme.surface) {
+            AgriSectionCard(containerColor = if (uiState.emailVerified) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

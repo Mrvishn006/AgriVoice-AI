@@ -52,7 +52,10 @@ def test_farming_knowledge_multilingual_and_search(client, auth_headers):
 
     r_search = client.get("/api/v1/knowledge", headers=auth_headers, params={"query": "germination", "lang": "te"})
     assert r_search.status_code == 200
-    assert len(r_search.json()) >= 1
+    articles = r_search.json()
+    assert len(articles) >= 1
+    assert articles[0].get("source")
+    assert articles[0].get("updated_at")
 
 
 def test_government_schemes_have_verified_links_and_dates(client, auth_headers):

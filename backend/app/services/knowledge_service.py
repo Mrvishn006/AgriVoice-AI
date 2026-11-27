@@ -256,6 +256,8 @@ def list_knowledge_articles(
             "key_steps": raw["key_steps"].get(lang, raw["key_steps"]["en"]),
             "crops_applicable": raw["crops_applicable"],
             "language_code": lang,
+            "source": raw.get("source", "ICAR / State Agricultural University & KVK Extension Guidelines"),
+            "updated_at": raw.get("updated_at", "2026-11-01"),
         }
         localized.append((raw, art))
 

@@ -67,7 +67,7 @@ fun NotificationPreferencesScreen(
             uiState.successMessage?.let { StatusBanner(text = it) }
             uiState.errorMessage?.let { StatusBanner(text = it, isError = true) }
 
-            AgriSectionCard(containerColor = AgriGreenSoft) {
+            AgriSectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

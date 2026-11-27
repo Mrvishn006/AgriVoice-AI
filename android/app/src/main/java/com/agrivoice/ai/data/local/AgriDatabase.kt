@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AlertCacheEntity::class,
         PendingSyncEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AgriDatabase : RoomDatabase() {
@@ -79,6 +79,17 @@ abstract class AgriDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `knowledge_cache` ADD COLUMN `source` TEXT NOT NULL DEFAULT 'ICAR / KVK Agricultural Extension Advisory'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `knowledge_cache` ADD COLUMN `updatedAt` TEXT NOT NULL DEFAULT '2026-11-01'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AgriDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -86,7 +97,7 @@ abstract class AgriDatabase : RoomDatabase() {
                     AgriDatabase::class.java,
                     "agrivoice_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

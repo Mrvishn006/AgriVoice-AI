@@ -80,7 +80,8 @@ data class AssistantAskRequestDto(
     @SerializedName("question") val question: String,
     @SerializedName("language_code") val languageCode: String,
     @SerializedName("session_id") val sessionId: String? = null,
-    @SerializedName("input_mode") val inputMode: String = "voice"
+    @SerializedName("input_mode") val inputMode: String = "voice",
+    @SerializedName("crop_context") val cropContext: Map<String, Any>? = null
 )
 
 data class AssistantAskResponseDto(
@@ -281,7 +282,9 @@ data class KnowledgeArticleDto(
     @SerializedName("summary") val summary: String,
     @SerializedName("key_steps") val keySteps: List<String>,
     @SerializedName("crops_applicable") val cropsApplicable: List<String>,
-    @SerializedName("language_code") val languageCode: String = "en"
+    @SerializedName("language_code") val languageCode: String = "en",
+    @SerializedName("source") val source: String = "ICAR / KVK Agricultural Extension Advisory",
+    @SerializedName("updated_at") val updatedAt: String = "2026-11-01"
 )
 
 data class GovernmentSchemeDto(

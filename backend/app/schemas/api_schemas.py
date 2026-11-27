@@ -159,6 +159,7 @@ class AssistantAskRequest(BaseModel):
     language_code: str = Field(default="en", max_length=16)
     session_id: Optional[str] = Field(default=None, max_length=64)
     input_mode: str = Field(default="voice", pattern="^(voice|text)$")
+    crop_context: Optional[dict[str, Any]] = None
 
 
 class AssistantAskResponse(BaseModel):
@@ -368,6 +369,8 @@ class KnowledgeArticle(BaseModel):
     key_steps: list[str]
     crops_applicable: list[str]
     language_code: str = "en"
+    source: str = "ICAR / KVK Agricultural Extension Advisory"
+    updated_at: str = "2026-11-01"
 
 
 # --- Government Schemes ---

@@ -1,5 +1,9 @@
 package com.agrivoice.ai.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,34 +14,49 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.agrivoice.ai.localization.LanguageRegistry
 import com.agrivoice.ai.localization.LocalizedStrings
 import com.agrivoice.ai.ui.components.AgriSectionCard
 import com.agrivoice.ai.ui.components.AgriTopBar
 import com.agrivoice.ai.ui.components.StatusBanner
 import com.agrivoice.ai.ui.theme.AgriGreenPrimary
 import com.agrivoice.ai.ui.viewmodel.MandiUiState
+import com.agrivoice.ai.ui.viewmodel.parseMandiVoiceQuery
+import com.agrivoice.ai.voice.VoiceInputManager
+import com.agrivoice.ai.voice.VoiceListenState
+import com.agrivoice.ai.voice.VoiceOutputManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,18 +65,58 @@ import java.util.Locale
 @Composable
 fun MandiPricesScreen(
     languageCode: String,
+    voiceSpeed: Float,
     uiState: MandiUiState,
+    voiceInputManager: VoiceInputManager,
+    voiceOutputManager: VoiceOutputManager,
     onSearch: (commodity: String?, state: String?, market: String?) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val strings = LocalizedStrings.forLanguage(languageCode)
+    val langSpec = LanguageRegistry.findByCode(languageCode)
+    val listenState by voiceInputManager.state.collectAsState()
+
     var commodity by remember { mutableStateOf("") }
     var selectedState by remember { mutableStateOf("") }
     var market by remember { mutableStateOf("") }
+    var voicePromptMsg by remember { mutableStateOf<String?>(null) }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) voiceInputManager.startListening(langSpec.bcp47Locale)
+    }
 
     LaunchedEffect(Unit) {
         if (uiState.data == null) {
             onSearch(null, null, null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceInputManager.destroyRecognizer()
+            voiceOutputManager.stop()
+        }
+    }
+
+    LaunchedEffect(listenState) {
+        if (listenState is VoiceListenState.Result) {
+            val spoken = (listenState as VoiceListenState.Result).text
+            voiceInputManager.resetToIdle()
+            val parsed = parseMandiVoiceQuery(spoken)
+            if (parsed.commodity == null && parsed.state == null && parsed.market == null) {
+                voicePromptMsg = "Heard \"$spoken\". Please mention a crop or market (e.g., \"Cotton prices in Warangal\")."
+            } else {
+                voicePromptMsg = "Voice search: \"$spoken\""
+                parsed.commodity?.let { commodity = it }
+                parsed.state?.let { selectedState = it }
+                parsed.market?.let { market = it }
+                onSearch(
+                    (parsed.commodity ?: commodity).ifBlank { null },
+                    (parsed.state ?: selectedState).ifBlank { null },
+                    (parsed.market ?: market).ifBlank { null }
+                )
+            }
         }
     }
 
@@ -122,6 +181,45 @@ fun MandiPricesScreen(
                 ) {
                     Text("Check Mandi Prices")
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (ok) voiceInputManager.startListening(langSpec.bcp47Locale)
+                            else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Mic, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (listenState is VoiceListenState.Listening) "Listening..." else "Voice Search")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val items = uiState.data?.items.orEmpty()
+                            val speech = if (items.isEmpty()) {
+                                "No matching mandi price records are available right now."
+                            } else {
+                                val top = items.first()
+                                "${if (top.isDemo) "Demonstration reference price only: " else "Live price: "}${top.commodity} in ${top.marketName}, ${top.state} is ${top.modalPriceInr.toInt()} rupees per ${top.unit}."
+                            }
+                            voiceOutputManager.speak(speech, langSpec.bcp47Locale, voiceSpeed)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Read Prices")
+                    }
+                }
+            }
+
+            voicePromptMsg?.let { msg ->
+                item { StatusBanner(text = msg) }
+            }
+            if (listenState is VoiceListenState.Error) {
+                item { StatusBanner(text = (listenState as VoiceListenState.Error).message, isWarning = true) }
             }
 
             if (uiState.isLoading) {
@@ -134,7 +232,7 @@ fun MandiPricesScreen(
                 } ?: "earlier"
                 item {
                     StatusBanner(
-                        text = "${strings.offlineBanner} (Cached at $cachedTime — prices may be outdated)",
+                        text = "${uiState.cacheNotice ?: strings.offlineBanner} (Cached at $cachedTime — prices may be outdated)",
                         isWarning = true
                     )
                 }

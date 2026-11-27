@@ -20,12 +20,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -89,6 +92,7 @@ fun VoiceAssistantScreen(
     onClearHistory: () -> Unit,
     onConsumeSpokenEvent: () -> Unit,
     onDismissError: () -> Unit,
+    onOpenServerSettings: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -224,7 +228,7 @@ fun VoiceAssistantScreen(
             if (isSpeaking) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = AgriGreenSoft,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                 ) {
                     Row(
@@ -233,9 +237,13 @@ fun VoiceAssistantScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = AgriGreenPrimary)
+                            Icon(Icons.Default.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Speaking in ${langSpec.englishName}...", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Speaking in ${langSpec.englishName}...",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
                         OutlinedButton(onClick = { voiceOutputManager.stop() }) {
                             Text(strings.stopSpeakingLabel)
@@ -252,9 +260,16 @@ fun VoiceAssistantScreen(
                 StatusBanner(text = it, isWarning = true)
                 Spacer(modifier = Modifier.height(4.dp))
             }
-            uiState.errorMessage?.let {
-                StatusBanner(text = it, isError = true)
-                TextButton(onClick = onDismissError) { Text("Dismiss") }
+            uiState.errorMessage?.let { err ->
+                StatusBanner(text = err, isError = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val lastUserQuestion = messages.lastOrNull { it.role == "user" }?.messageText
+                    if (!lastUserQuestion.isNullOrBlank()) {
+                        TextButton(onClick = { onSendQuestion(lastUserQuestion, "text") }) { Text("Retry") }
+                    }
+                    TextButton(onClick = onOpenServerSettings) { Text("Server Settings") }
+                    TextButton(onClick = onDismissError) { Text("Dismiss") }
+                }
             }
             if (listenState is VoiceListenState.Error) {
                 StatusBanner(text = (listenState as VoiceListenState.Error).message, isWarning = true)
@@ -262,7 +277,7 @@ fun VoiceAssistantScreen(
             }
             if (!nativeSttAvailable) {
                 StatusBanner(
-                    text = "Native speech recognition is unavailable on this device. Tapping the mic uses Cloud Audio Recorder fallback (or type below).",
+                    text = "Native speech recognition is unavailable on this device. Tapping the mic uses Audio Recorder fallback (or type below).",
                     isWarning = true
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -280,17 +295,22 @@ fun VoiceAssistantScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = AgriGreenSoft,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
                                     text = strings.homeGreeting,
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text("Try asking:", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "Try asking:",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 AssistChip(
                                     onClick = { onSendQuestion(strings.sampleQuestionCotton, "text") },
@@ -318,15 +338,15 @@ fun VoiceAssistantScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isUser) AgriGreenPrimary else Color.White,
-                            border = if (isUser) null else BorderStroke(1.dp, OutlineSoft),
+                            color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth(0.92f)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = msg.messageText,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isUser) Color.White else MaterialTheme.colorScheme.onSurface
+                                    color = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                 )
 
                                 if (!isUser) {
@@ -363,7 +383,7 @@ fun VoiceAssistantScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Filled.VolumeUp,
                                                 contentDescription = "Replay Response",
-                                                tint = AgriGreenPrimary
+                                                tint = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
@@ -374,7 +394,7 @@ fun VoiceAssistantScreen(
                                             text = "Quick Replies / Follow-up:",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = AgriGreenPrimary
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         FlowRow(
@@ -426,12 +446,13 @@ fun VoiceAssistantScreen(
                 val partial = (listenState as VoiceListenState.Listening).partialText
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = AgriGreenSoft,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = if (partial.isBlank()) strings.listeningPrompt else partial,
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(10.dp),
                         fontWeight = FontWeight.Medium
                     )
@@ -440,12 +461,13 @@ fun VoiceAssistantScreen(
             } else if (isRecordingFallback) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = AgriGreenSoft,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Recording audio clip... Tap Stop when finished.",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(10.dp),
                         fontWeight = FontWeight.Medium
                     )
@@ -505,6 +527,17 @@ fun VoiceAssistantScreen(
                     modifier = Modifier.weight(1f),
                     placeholder = { Text(strings.speakOrTypeHint) },
                     maxLines = 2,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            val q = typedText.trim()
+                            if (q.isNotEmpty() && !uiState.isLoading) {
+                                typedText = ""
+                                onSendQuestion(q, "text")
+                            }
+                        }
+                    ),
                     shape = RoundedCornerShape(14.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -518,7 +551,7 @@ fun VoiceAssistantScreen(
                         }
                     }
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.sendLabel, tint = AgriGreenPrimary)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.sendLabel, tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

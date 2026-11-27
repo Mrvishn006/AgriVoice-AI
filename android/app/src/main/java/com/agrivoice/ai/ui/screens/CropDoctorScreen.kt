@@ -24,25 +24,36 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -52,14 +63,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import coil.compose.rememberAsyncImagePainter
+import com.agrivoice.ai.localization.LanguageRegistry
 import com.agrivoice.ai.localization.LocalizedStrings
 import com.agrivoice.ai.ui.components.AgriSectionCard
 import com.agrivoice.ai.ui.components.AgriTopBar
+import com.agrivoice.ai.ui.components.AnimatedMicButton
 import com.agrivoice.ai.ui.components.StatusBanner
 import com.agrivoice.ai.ui.theme.AgriGreenPrimary
-import com.agrivoice.ai.ui.theme.AgriGreenSoft
-import com.agrivoice.ai.ui.theme.HarvestAmberSoft
 import com.agrivoice.ai.ui.viewmodel.CropDoctorUiState
+import com.agrivoice.ai.voice.VoiceInputManager
+import com.agrivoice.ai.voice.VoiceListenState
+import com.agrivoice.ai.voice.VoiceOutputManager
 import java.io.File
 import java.io.FileOutputStream
 
@@ -100,11 +114,16 @@ private fun compressImageFile(context: Context, sourceFile: File, maxDim: Int = 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CropDoctorScreen(
     languageCode: String,
     defaultCrop: String,
+    autoSpeak: Boolean,
+    voiceSpeed: Float,
     uiState: CropDoctorUiState,
+    voiceInputManager: VoiceInputManager,
+    voiceOutputManager: VoiceOutputManager,
     onLoadHistory: () -> Unit,
     onAnalyze: (
         imageFile: File,
@@ -113,24 +132,67 @@ fun CropDoctorScreen(
         symptoms: String?,
         affectedArea: String?
     ) -> Unit,
+    onAskConsultation: (question: String) -> Unit,
+    onConsumeConsultSpeech: () -> Unit,
     onClearResult: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val strings = LocalizedStrings.forLanguage(languageCode)
+    val langSpec = LanguageRegistry.findByCode(languageCode)
+    val listenState by voiceInputManager.state.collectAsState()
+    val isSpeaking by voiceOutputManager.isSpeaking.collectAsState()
 
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFile by remember { mutableStateOf<File?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var consultText by remember { mutableStateOf("") }
+    var lastSpokenConsultKey by remember { mutableStateOf<String?>(null) }
 
     var cropType by remember(defaultCrop) { mutableStateOf(defaultCrop) }
     var cropAge by remember { mutableStateOf("") }
     var symptoms by remember { mutableStateOf("") }
     var affectedArea by remember { mutableStateOf("") }
 
+    val consultMicPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceOutputManager.stop()
+            voiceInputManager.startListening(langSpec.bcp47Locale)
+        }
+    }
+
     LaunchedEffect(Unit) {
         onLoadHistory()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            voiceInputManager.destroyRecognizer()
+            voiceOutputManager.stop()
+        }
+    }
+
+    LaunchedEffect(listenState) {
+        if (listenState is VoiceListenState.Result) {
+            val spoken = (listenState as VoiceListenState.Result).text
+            voiceInputManager.resetToIdle()
+            onAskConsultation(spoken)
+        }
+    }
+
+    LaunchedEffect(uiState.latestConsultToSpeak) {
+        val ans = uiState.latestConsultToSpeak
+        if (ans != null) {
+            val key = "${ans.sessionId}:${ans.answerText.hashCode()}"
+            if (autoSpeak && key != lastSpokenConsultKey) {
+                lastSpokenConsultKey = key
+                voiceOutputManager.speak(ans.answerText, ans.bcp47Locale, voiceSpeed)
+            }
+            onConsumeConsultSpeech()
+        }
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -305,7 +367,7 @@ fun CropDoctorScreen(
 
             uiState.result?.let { res ->
                 AgriSectionCard(
-                    containerColor = if (res.recommendExpert) HarvestAmberSoft else AgriGreenSoft
+                    containerColor = if (res.recommendExpert) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
                         text = "Confidence: ${res.confidenceLevel.uppercase()} (${(res.confidenceScore * 100).toInt()}%) • ${if (res.isLiveAi) "Vision AI" else "Safe Triage Fallback"}",
@@ -352,6 +414,136 @@ fun CropDoctorScreen(
                     res.preventionGuidance.forEach { p -> Text("• $p", style = MaterialTheme.typography.bodyMedium) }
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(res.disclaimer, style = MaterialTheme.typography.bodySmall)
+                }
+
+                // Voice & Text Follow-Up Consultation About This Uploaded Photo
+                AgriSectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Ask AI About This Photo (${langSpec.nativeName})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSpeaking) {
+                            IconButton(onClick = { voiceOutputManager.stop() }) {
+                                Icon(Icons.Default.StopCircle, contentDescription = strings.stopSpeakingLabel, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "What disease does my plant have?",
+                            "What should I do now?",
+                            "Can I prevent this from happening again?"
+                        ).forEach { promptQ ->
+                            AssistChip(
+                                onClick = { onAskConsultation(promptQ) },
+                                label = { Text(promptQ) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    uiState.consultationMessages.forEach { turn ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (turn.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${if (turn.isUser) "You" else "Crop Doctor"}: ${turn.text}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (turn.isUser) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!turn.isUser) {
+                                    IconButton(
+                                        onClick = {
+                                            voiceOutputManager.speak(
+                                                turn.text,
+                                                LanguageRegistry.findByCode(turn.languageCode).bcp47Locale,
+                                                voiceSpeed
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Listen", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (uiState.isConsulting) {
+                        CircularProgressIndicator(strokeWidth = 2.dp)
+                    }
+                    uiState.consultationError?.let { cErr ->
+                        StatusBanner(text = cErr, isError = true)
+                    }
+                    if (listenState is VoiceListenState.Listening) {
+                        StatusBanner(text = strings.listeningPrompt)
+                    } else if (listenState is VoiceListenState.Error) {
+                        StatusBanner(text = (listenState as VoiceListenState.Error).message, isWarning = true)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        AnimatedMicButton(
+                            isListening = listenState is VoiceListenState.Listening,
+                            label = if (listenState is VoiceListenState.Listening) "Tap to Stop" else "Speak Follow-Up",
+                            size = 64.dp,
+                            onClick = {
+                                if (uiState.isConsulting) return@AnimatedMicButton
+                                if (listenState is VoiceListenState.Listening) {
+                                    voiceInputManager.stopListening()
+                                } else {
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) {
+                                        voiceOutputManager.stop()
+                                        voiceInputManager.startListening(langSpec.bcp47Locale)
+                                    } else {
+                                        consultMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = consultText,
+                            onValueChange = { consultText = it },
+                            placeholder = { Text("Ask about this leaf photo...") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        IconButton(
+                            enabled = !uiState.isConsulting && consultText.isNotBlank(),
+                            onClick = {
+                                val q = consultText.trim()
+                                consultText = ""
+                                onAskConsultation(q)
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
             }
 

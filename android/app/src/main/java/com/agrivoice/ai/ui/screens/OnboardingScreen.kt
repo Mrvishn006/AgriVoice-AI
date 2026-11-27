@@ -155,13 +155,13 @@ fun OnboardingScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
-                    color = AgriGreenSoft,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.size(120.dp)
                 ) {
                     Icon(
                         imageVector = current.icon,
                         contentDescription = current.title,
-                        tint = AgriGreenPrimary,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(28.dp)
                     )
                 }
@@ -193,7 +193,7 @@ fun OnboardingScreen(
                     slides.indices.forEach { idx ->
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (idx == page) AgriGreenPrimary else AgriGreenSoft,
+                            color = if (idx == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.size(width = if (idx == page) 28.dp else 10.dp, height = 10.dp)
                         ) {}
                     }

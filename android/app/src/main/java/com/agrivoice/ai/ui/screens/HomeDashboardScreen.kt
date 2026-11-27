@@ -138,7 +138,7 @@ fun HomeDashboardScreen(
             }
 
             // Hero Greeting & Prominent Tap and Speak Mic
-            AgriSectionCard(containerColor = AgriGreenSoft) {
+            AgriSectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -147,7 +147,7 @@ fun HomeDashboardScreen(
                         text = listOf(langSpec.nativeName, farmerName, district.ifBlank { "Location not set" })
                             .joinToString(" • "),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AgriGreenPrimary,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(6.dp))

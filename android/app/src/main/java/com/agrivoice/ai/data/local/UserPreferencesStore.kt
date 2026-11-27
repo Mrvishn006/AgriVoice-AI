@@ -41,7 +41,8 @@ data class UserPrefsSnapshot(
     val locationConsent: Boolean = false,
     val cameraConsent: Boolean = false,
     val micConsent: Boolean = false,
-    val lastSyncEpochMs: Long = 0L
+    val lastSyncEpochMs: Long = 0L,
+    val themeMode: String = "system"
 ) {
     val hasSavedLocation: Boolean
         get() = latitude != null && longitude != null
@@ -74,6 +75,7 @@ class UserPreferencesStore(private val context: Context) {
         val CAMERA_CONSENT = booleanPreferencesKey("camera_consent")
         val MIC_CONSENT = booleanPreferencesKey("mic_consent")
         val LAST_SYNC_EPOCH_MS = longPreferencesKey("last_sync_epoch_ms")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val prefsFlow: Flow<UserPrefsSnapshot> = context.dataStore.data.map { p ->
@@ -101,7 +103,8 @@ class UserPreferencesStore(private val context: Context) {
             locationConsent = p[Keys.LOCATION_CONSENT] ?: false,
             cameraConsent = p[Keys.CAMERA_CONSENT] ?: false,
             micConsent = p[Keys.MIC_CONSENT] ?: false,
-            lastSyncEpochMs = p[Keys.LAST_SYNC_EPOCH_MS] ?: 0L
+            lastSyncEpochMs = p[Keys.LAST_SYNC_EPOCH_MS] ?: 0L,
+            themeMode = p[Keys.THEME_MODE] ?: "system"
         )
     }
 
@@ -175,6 +178,14 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setLastSyncEpochMs(epochMs: Long) {
         context.dataStore.edit { it[Keys.LAST_SYNC_EPOCH_MS] = epochMs }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        val clean = when (mode.lowercase()) {
+            "light", "dark" -> mode.lowercase()
+            else -> "system"
+        }
+        context.dataStore.edit { it[Keys.THEME_MODE] = clean }
     }
 
     suspend fun setFarmProfile(

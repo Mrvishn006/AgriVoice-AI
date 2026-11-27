@@ -51,7 +51,8 @@ class VoiceAssistantViewModelTest {
         override suspend fun ask(
             question: String,
             languageCode: String,
-            inputMode: String
+            inputMode: String,
+            cropContext: Map<String, Any>?
         ): DataOutcome<AssistantAskResponseDto> {
             if (failNext) return DataOutcome.Failure("Network unreachable")
             val nextId = (flow.value.size + 1).toLong()

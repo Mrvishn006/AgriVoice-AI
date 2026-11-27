@@ -205,11 +205,11 @@ private fun LanguageRowCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) AgriGreenSoft else Color.White
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
         ),
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) AgriGreenPrimary else OutlineSoft
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
         )
     ) {
         Row(
@@ -228,14 +228,15 @@ private fun LanguageRowCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = lang.supportNote + if (voiceInstalled) " • Device TTS Ready" else "",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (selected) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Selected",
-                    tint = AgriGreenPrimary
+                    tint = MaterialTheme.colorScheme.primary
                 )
             } else if (lang.isPriorityTested) {
                 AssistChip(onClick = onClick, label = { Text("Tested") })

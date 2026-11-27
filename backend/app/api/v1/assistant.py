@@ -35,6 +35,7 @@ async def ask_assistant(
         language_code=payload.language_code,
         session_id=payload.session_id,
         input_mode=payload.input_mode,
+        extra_context=payload.crop_context,
     )
     return AssistantAskResponse(**result)
 

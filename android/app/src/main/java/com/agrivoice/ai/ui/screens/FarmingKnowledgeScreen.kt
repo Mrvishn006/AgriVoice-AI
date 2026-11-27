@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +67,7 @@ private val KNOWLEDGE_CATEGORIES = listOf(
     "post_harvest" to "Post-Harvest"
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FarmingKnowledgeScreen(
     languageCode: String,
@@ -111,13 +113,19 @@ fun FarmingKnowledgeScreen(
     Scaffold(
         topBar = { AgriTopBar(title = "${strings.knowledgeTitle} (${langSpec.nativeName})", onBack = onBack) }
     ) { innerPadding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = uiState.isLoading,
+            onRefresh = { onLoad(selectedCategory, search, languageCode) },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             item {
                 OutlinedTextField(
                     value = search,
@@ -136,7 +144,7 @@ fun FarmingKnowledgeScreen(
                                 else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         ) {
-                            Icon(Icons.Default.Mic, contentDescription = "Voice search", tint = AgriGreenPrimary)
+                            Icon(Icons.Default.Mic, contentDescription = "Voice search", tint = MaterialTheme.colorScheme.primary)
                         }
                     },
                     singleLine = true,
@@ -158,7 +166,12 @@ fun FarmingKnowledgeScreen(
             }
 
             if (uiState.fromCache) {
-                item { StatusBanner(text = strings.offlineBanner, isWarning = true) }
+                item {
+                    StatusBanner(
+                        text = uiState.cacheNotice ?: strings.offlineBanner,
+                        isWarning = true
+                    )
+                }
             }
             if (uiState.isLoading) {
                 item { CircularProgressIndicator() }
@@ -177,7 +190,7 @@ fun FarmingKnowledgeScreen(
                         Text(
                             text = art.categoryLabel,
                             style = MaterialTheme.typography.labelLarge,
-                            color = AgriGreenPrimary
+                            color = MaterialTheme.colorScheme.primary
                         )
                         IconButton(
                             onClick = {
@@ -185,7 +198,7 @@ fun FarmingKnowledgeScreen(
                                 voiceOutputManager.speak(speech, langSpec.bcp47Locale, voiceSpeed)
                             }
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Listen", tint = AgriGreenPrimary)
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Listen", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     Text(art.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -202,8 +215,14 @@ fun FarmingKnowledgeScreen(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Text(
+                        text = "Source: ${art.source} • Updated: ${art.updatedAt}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
+        }
         }
     }
 }

@@ -16,8 +16,10 @@ During this completion pass, **Phase 3 (Real MySQL 8.0.46 Verification)** and **
 
 | Artifact | Path | Size (Bytes) | Built / Updated | Signing Status | SHA-256 Digest |
 |---|---|---|---|---|---|
-| **Debug APK (QA / ADB / Local Dev)** | [`dist/AgriVoiceAI.apk`](file:///c:/Users/vishn/Desktop/Hackthon/dist/AgriVoiceAI.apk) | `21,898,220` | `2026-11-27 17:02:56` | Signed (`CN=Android Debug`, V2 signer `cb6b0e9880acc418951da3a653808bd77fef858f1b17daa47bb36cec73775d90`), `DEFAULT_BASE_URL="http://10.0.2.2:8000/"`, `usesCleartextTraffic=true` | `ABF0C2C63C7251BF44BB4A06820504ACDC80BDFFED047DC500E96D4C327D0893` |
-| **Signed Release APK** | [`dist/AgriVoiceAI-release.apk`](file:///c:/Users/vishn/Desktop/Hackthon/dist/AgriVoiceAI-release.apk) | `14,794,599` | `2026-11-27 17:21:58` | Signed (`CN=AgriVoice AI Release, OU=Mobile, O=AgriVoice AI, L=Hyderabad, ST=Telangana, C=IN`, 2048-bit RSA JKS local release keystore, V2 signer `9f36b80b88401d312479c36dea8b412016f82edf17084b1719e53d97ca33392f`), `usesCleartextTraffic=false`, `DEFAULT_BASE_URL="https://api.agrivoice.example.com/"` (placeholder until `-PAGRIVOICE_PROD_BASE_URL` is passed) | `56F7014A7D8C89E8E14446893846195656D166690BEFA28C1554C557EE685001` |
+| **Debug APK (QA / ADB / Local Dev)** | [`dist/AgriVoiceAI-debug.apk`](file:///c:/Users/vishn/Desktop/Hackthon/dist/AgriVoiceAI-debug.apk) | `21,993,167` | `2026-11-27` | Signed debug APK (`DEFAULT_BASE_URL="http://10.0.2.2:8000/"`, `usesCleartextTraffic=true`) | `09826752841C8195A34A99EB909567DDC02636B9EA15D005C3148C4A50291DC2` |
+| **AndroidTest Instrumentation APK** | [`dist/AgriVoiceAI-debug-androidTest.apk`](file:///c:/Users/vishn/Desktop/Hackthon/dist/AgriVoiceAI-debug-androidTest.apk) | `987,797` | `2026-11-27` | Signed debug instrumentation APK | `8C9EEA43E73C75318E1D3B1161821871FCE0BA1CA97C2121F950E3996CB61F40` |
+| **Signed Release APK** | [`dist/AgriVoiceAI-release.apk`](file:///c:/Users/vishn/Desktop/Hackthon/dist/AgriVoiceAI-release.apk) | `14,843,751` | `2026-11-27` | Signed (`CN=AgriVoice AI Release, OU=Mobile, O=AgriVoice AI, L=Hyderabad, ST=Telangana, C=IN`, 2048-bit RSA JKS local release keystore, V2 signer `9f36b80b88401d312479c36dea8b412016f82edf17084b1719e53d97ca33392f`), `usesCleartextTraffic=false`, `DEFAULT_BASE_URL="https://api.agrivoice.example.com/"` (placeholder until `-PAGRIVOICE_PROD_BASE_URL` is passed) | `FDF604218EBB0B28762D0F0AC5FE785E80078429AE3191F1184F45D2EB4A6B46` |
+| **Signed Release AAB** | [`dist/AgriVoiceAI-release.aab`](file:///c:/Users/vishn/Desktop/Hackthon/dist/AgriVoiceAI-release.aab) | `14,201,865` | `2026-11-27` | Verified via `jarsigner -verify` (local RSA-2048 release keystore) | `A08FD0E602905051B62595AEB03D80A68052F4BC886AC86BAA7E49299A79D9C8` |
 
 > **Important Note on Release APK**: Signed locally with a newly generated RSA-2048 JKS keystore (`agrivoice-release.jks` kept outside Git) and built with the fallback HTTPS placeholder `https://api.agrivoice.example.com/`. Rebuild with `-PAGRIVOICE_PROD_BASE_URL="https://<your-deployed-domain>/"` and your Google Play upload keystore before distributing to farmers.
 
@@ -35,14 +37,14 @@ During this completion pass, **Phase 3 (Real MySQL 8.0.46 Verification)** and **
    - Command: `python "...\scratch\mysql_e2e.py"` (initialized isolated MySQL 8.0.46 datadir on `127.0.0.1:3307`, executed `backend/schema.sql`, ran full `pytest -v` against `mysql+pymysql://root@127.0.0.1:3307/agrivoice_db?charset=utf8mb4`, ran Uvicorn Process 1 -> terminated -> Uvicorn Process 2 persistence verification -> direct MySQL `SELECT COUNT(*)` verification)
    - Observed Results:
      - `schema.sql` created all **12 tables**: `['conversation_history', 'crop_analysis_records', 'crops', 'email_notification_logs', 'email_verification_tokens', 'market_price_records', 'password_reset_tokens', 'user_alerts', 'user_notification_preferences', 'user_preferences', 'users', 'weather_records']`.
-     - Full `pytest -v` on **MySQL 8.0.46**: **`23 passed, 1 warning in 45.82s`**.
+     - Full `pytest -v` on **MySQL 8.0.46**: **`26 passed, 1 warning in 43.27s`**.
      - Live `uvicorn` Process 1 on MySQL: `GET /health/ready` -> **`200`**, `"database_backend": "mysql"`, `"checks": {"database": "ok", "storage": "ok", "ai_provider": "fallback_rule_based", "weather_provider": "reachable", "market_provider": "demo_reference_only", "email_provider": "unconfigured"}`.
      - Registered farmer (`9988776655`), updated profile (`district="Warangal"`, `primary_crops=["Cotton", "Chilli"]`), sent Telugu voice query, **terminated Process 1**, started **Process 2** against the same MySQL 8.0.46 DB, logged in, and confirmed **`PERSISTED_AFTER_RESTART: name=Venkatesh Rao, district=Warangal, crops=['Cotton', 'Chilli'], history_msgs=2`**.
      - Deleted account -> old token rejected (`401`) and direct SQL check returned **`MYSQL_POST_DELETE_COUNT: 0`**.
 
 3. **Backend Static Analysis & SQLite Regression**
    - Command: `python -m ruff check backend/app --select E,F,W --ignore E501` -> **`All checks passed!`**
-   - Command: `Set-Location backend; python -m pytest -q` (SQLite) -> **`23 passed, 1 warning in 12.07s`**.
+   - Command: `Set-Location backend; python -m pytest -v` (SQLite) -> **`26 passed, 1 warning in 23.02s`**.
 
 4. **Live Backend & Open-Meteo API Acceptance Suite (`127.0.0.1:8013`)**
    - `GET /health/live` -> `200`, `version="1.0.0"`
@@ -55,10 +57,10 @@ During this completion pass, **Phase 3 (Real MySQL 8.0.46 Verification)** and **
    - `POST /api/v1/irrigation/advise` -> `200`; `GET /api/v1/knowledge?lang=te` -> `7` articles; `GET /api/v1/schemes` -> `6` schemes; `GET /api/v1/profile/languages` -> `23` languages
 
 5. **Android Lint, JVM Unit Tests, Signed Release Build & Signature Verification**
-   - Command: `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug assembleRelease "-PAGRIVOICE_KEYSTORE_PATH=..." ... --no-daemon`
-     - Result: **`BUILD SUCCESSFUL in 4m 26s`** (`109` tasks, including `:app:lintDebug`, `:app:lintVitalRelease`, `:app:testDebugUnitTest` [**14 passed, 0 failed**], `:app:assembleDebug`, `:app:assembleRelease`).
-   - Command: `C:\Users\vishn\AppData\Local\Android\Sdk\build-tools\37.0.0\apksigner.bat verify --print-certs dist/AgriVoiceAI.apk` & `dist/AgriVoiceAI-release.apk`
-     - Result: Valid V2 signatures on both APKs.
+   - Command: `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease --no-daemon`
+     - Result: **`BUILD SUCCESSFUL in 1m 44s`** (including `:app:lintDebug` [**0 errors, 67 warnings**], `:app:lintVitalRelease`, `:app:testDebugUnitTest` [**22 passed, 0 failed, 0 skipped**], `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, `:app:assembleRelease`, `:app:bundleRelease`).
+   - Command: `C:\Users\vishn\AppData\Local\Android\Sdk\build-tools\37.0.0\apksigner.bat verify --verbose --print-certs dist/AgriVoiceAI-release.apk` & `jarsigner -verify dist/AgriVoiceAI-release.aab`
+     - Result: Valid V2 APK signature and verified AAB JAR signature (`CN=AgriVoice AI Release`).
 
 ---
 
@@ -66,8 +68,8 @@ During this completion pass, **Phase 3 (Real MySQL 8.0.46 Verification)** and **
 
 - **Screens Inspected & Compiled (18 Compose screens in `ui/screens/` wired via `AgriNavGraph.kt`)**:
   `SplashScreen`, `OnboardingScreen`, `LanguageSelectionScreen`, `PermissionScreen`, `HomeDashboardScreen`, `VoiceAssistantScreen`, `CropDoctorScreen`, `WeatherDashboardScreen`, `MandiPricesScreen`, `IrrigationAdvisorScreen`, `FarmingKnowledgeScreen`, `GovernmentSchemesScreen`, `ProfileSettingsScreen`, `EmailVerificationScreen`, `EmailOtpLoginScreen`, `PasswordResetScreen`, `NotificationPreferencesScreen`, `DiagnosticsScreen`.
-- **Android Unit Test Suites (`14 passed, 0 failed, 0 skipped`)**:
-  `CropDoctorViewModelTest` (2), `DiagnosticsViewModelTest` (1), `EmailViewModelTest` (2), `LanguageRegistryTest` (2), `ModuleViewModelsTest` (3), `VoiceAssistantViewModelTest` (4).
+- **Android Unit Test Suites (`22 passed, 0 failed, 0 skipped`)**:
+  `ComprehensiveFeatureTests` (4), `CropDoctorViewModelTest` (2), `DiagnosticsViewModelTest` (1), `EmailViewModelTest` (2), `LanguageRegistryTest` (2), `ModuleViewModelsTest` (3), `NetworkRetryAndCrashMonitorTest` (4), `VoiceAssistantViewModelTest` (4).
 
 ---
 

@@ -19,6 +19,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -32,20 +37,34 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(
+    prefsLoaded: Boolean,
     onboardingCompleted: Boolean,
     permissionsReviewed: Boolean,
     onStartupInit: () -> Unit,
     onNavigateNext: (route: String) -> Unit
 ) {
+    val latestLoaded by rememberUpdatedState(prefsLoaded)
+    val latestOnboarding by rememberUpdatedState(onboardingCompleted)
+    val latestPermissions by rememberUpdatedState(permissionsReviewed)
+    var delayDone by remember { mutableStateOf(false) }
+    var navigated by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         onStartupInit()
-        delay(1200)
-        val next = when {
-            !onboardingCompleted -> "onboarding"
-            !permissionsReviewed -> "permissions"
-            else -> "home"
+        delay(900)
+        delayDone = true
+    }
+
+    LaunchedEffect(delayDone, prefsLoaded) {
+        if (delayDone && latestLoaded && !navigated) {
+            navigated = true
+            val next = when {
+                !latestOnboarding -> "onboarding"
+                !latestPermissions -> "permissions"
+                else -> "home"
+            }
+            onNavigateNext(next)
         }
-        onNavigateNext(next)
     }
 
     Box(

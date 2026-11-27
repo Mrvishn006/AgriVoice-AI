@@ -86,7 +86,7 @@ fun AgriSectionCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(1.dp, OutlineSoft),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
@@ -100,14 +100,14 @@ fun StatusBanner(
     isError: Boolean = false
 ) {
     val bg = when {
-        isError -> ErrorRedSoft
-        isWarning -> HarvestAmberSoft
-        else -> AgriGreenSoft
+        isError -> MaterialTheme.colorScheme.errorContainer
+        isWarning -> MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
     }
     val fg = when {
-        isError -> ErrorRed
-        isWarning -> HarvestAmber
-        else -> AgriGreenPrimary
+        isError -> MaterialTheme.colorScheme.onErrorContainer
+        isWarning -> MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -149,8 +149,8 @@ fun ModuleTileCard(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, OutlineSoft),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(

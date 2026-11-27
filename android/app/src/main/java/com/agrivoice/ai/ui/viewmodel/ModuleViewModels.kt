@@ -36,6 +36,7 @@ data class WeatherUiState(
     val gpsDisabled: Boolean = false,
     val searchResults: List<GeocodedLocationItemDto> = emptyList(),
     val searchError: String? = null,
+    val cacheNotice: String? = null,
     val errorMessage: String? = null
 )
 
@@ -67,6 +68,7 @@ class WeatherViewModel(
                             weather = res.data,
                             fromCache = res.fromCache,
                             cachedAtEpochMs = res.cachedAtEpochMs,
+                            cacheNotice = res.cacheNotice,
                             errorMessage = null
                         )
                     }
@@ -178,11 +180,94 @@ class WeatherViewModel(
     }
 }
 
+data class MandiVoiceQuery(
+    val commodity: String? = null,
+    val state: String? = null,
+    val market: String? = null
+)
+
+fun parseMandiVoiceQuery(spoken: String): MandiVoiceQuery {
+    val q = spoken.trim().lowercase()
+    val commodities = listOf(
+        "Cotton" to listOf("cotton", "kapas", "పత్తి", "कपास"),
+        "Paddy" to listOf("paddy", "rice", "dhan", "వరి", "धान", "चावल"),
+        "Chilli" to listOf("chilli", "chili", "mirchi", "మిరప", "मिर्च"),
+        "Maize" to listOf("maize", "corn", "makka", "మొక్కజొన్న", "मक्का"),
+        "Turmeric" to listOf("turmeric", "haldi", "పసుపు", "हल्दी"),
+        "Wheat" to listOf("wheat", "gehu", "గోధుమ", "गेहूं", "गेहूँ"),
+        "Tomato" to listOf("tomato", "టమాటా", "టమోటా", "टमाटर")
+    )
+    val states = listOf(
+        "Telangana" to listOf("telangana", "తెలంగాణ", "तेलंगाना"),
+        "Andhra Pradesh" to listOf("andhra", "ap", "ఆంధ్ర", "आंध्र"),
+        "Madhya Pradesh" to listOf("madhya pradesh", "mp", "मध्य प्रदेश"),
+        "Punjab" to listOf("punjab", "పంజాబ్", "पंजाब")
+    )
+    val markets = listOf(
+        "Warangal" to listOf("warangal", "వరంగల్", "वारंगल"),
+        "Guntur" to listOf("guntur", "గుంటూరు", "गुंटूर", "गूंटूर"),
+        "Khammam" to listOf("khammam", "ఖమ్మం", "खम्मम"),
+        "Nizamabad" to listOf("nizamabad", "నిజామాబాద్", "निजामाबाद"),
+        "Karimnagar" to listOf("karimnagar", "కరీంనగర్", "करीमनगर"),
+        "Ludhiana" to listOf("ludhiana", "लुधियाना"),
+        "Indore" to listOf("indore", "इंदौर")
+    )
+    val matchedCommodity = commodities.firstOrNull { (_, keys) -> keys.any { q.contains(it) } }?.first
+    var matchedState = states.firstOrNull { (_, keys) -> keys.any { q.contains(it) } }?.first
+    val matchedMarket = markets.firstOrNull { (_, keys) -> keys.any { q.contains(it) } }?.first
+    if (matchedState == null && matchedMarket in listOf("Warangal", "Khammam", "Nizamabad", "Karimnagar")) {
+        matchedState = "Telangana"
+    } else if (matchedState == null && matchedMarket == "Guntur") {
+        matchedState = "Andhra Pradesh"
+    }
+    return MandiVoiceQuery(matchedCommodity, matchedState, matchedMarket)
+}
+
+data class IrrigationVoiceInputs(
+    val crop: String? = null,
+    val soil: String? = null,
+    val method: String? = null,
+    val stage: String? = null
+)
+
+fun parseIrrigationVoiceQuery(spoken: String): IrrigationVoiceInputs {
+    val q = spoken.lowercase()
+    val crop = when {
+        listOf("paddy", "rice", "వరి", "धान").any { q.contains(it) } -> "Paddy"
+        listOf("cotton", "పత్తి", "कपास").any { q.contains(it) } -> "Cotton"
+        listOf("chilli", "మిరప", "मिर्च").any { q.contains(it) } -> "Chilli"
+        listOf("maize", "corn", "మొక్కజొన్న", "मक्का").any { q.contains(it) } -> "Maize"
+        listOf("wheat", "గోధుమ", "गेहूं").any { q.contains(it) } -> "Wheat"
+        else -> null
+    }
+    val soil = when {
+        listOf("black", "నల్ల", "काली").any { q.contains(it) } -> "Black cotton soil"
+        listOf("red", "sandy", "ఎర్ర", "लाल", "रेतीली").any { q.contains(it) } -> "Red sandy loam"
+        listOf("clay", "బంక", "चिकनी").any { q.contains(it) } -> "Clayey"
+        listOf("loam", "దోమట్", "दोमट").any { q.contains(it) } -> "Alluvial loam"
+        else -> null
+    }
+    val method = when {
+        listOf("drip", "డ్రిప్", "ड्रिप", "टपक").any { q.contains(it) } -> "Drip"
+        listOf("sprinkler", "తుంపర", "फव्वारा").any { q.contains(it) } -> "Sprinkler"
+        listOf("flood", "furrow", "కాలువ", "क्यारी", "बाढ़").any { q.contains(it) } -> "Furrow / Flood"
+        else -> null
+    }
+    val stage = when {
+        listOf("flower", "పూత", "फूल").any { q.contains(it) } -> "Flowering / Boll Formation"
+        listOf("seedling", "నాటు", "रोपाई").any { q.contains(it) } -> "Seedling / Vegetative"
+        listOf("harvest", "కోత", "कटाई").any { q.contains(it) } -> "Maturity / Pre-Harvest"
+        else -> null
+    }
+    return IrrigationVoiceInputs(crop, soil, method, stage)
+}
+
 data class MandiUiState(
     val isLoading: Boolean = false,
     val data: MandiPriceResponseDto? = null,
     val fromCache: Boolean = false,
     val cachedAtEpochMs: Long? = null,
+    val cacheNotice: String? = null,
     val errorMessage: String? = null
 )
 
@@ -198,7 +283,8 @@ class MandiViewModel(private val repository: MandiGateway) : ViewModel() {
                     isLoading = false,
                     data = res.data,
                     fromCache = res.fromCache,
-                    cachedAtEpochMs = res.cachedAtEpochMs
+                    cachedAtEpochMs = res.cachedAtEpochMs,
+                    cacheNotice = res.cacheNotice
                 )
                 is DataOutcome.Failure -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -253,6 +339,7 @@ data class KnowledgeUiState(
     val isLoading: Boolean = false,
     val articles: List<KnowledgeArticleDto> = emptyList(),
     val fromCache: Boolean = false,
+    val cacheNotice: String? = null,
     val errorMessage: String? = null
 )
 
@@ -266,7 +353,8 @@ class KnowledgeViewModel(private val repository: KnowledgeRepository) : ViewMode
             when (val res = repository.getArticles(category, query, languageCode)) {
                 is DataOutcome.Success -> _uiState.value = KnowledgeUiState(
                     articles = res.data,
-                    fromCache = res.fromCache
+                    fromCache = res.fromCache,
+                    cacheNotice = res.cacheNotice
                 )
                 is DataOutcome.Failure -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -281,6 +369,7 @@ data class SchemesUiState(
     val isLoading: Boolean = false,
     val schemes: List<GovernmentSchemeDto> = emptyList(),
     val fromCache: Boolean = false,
+    val cacheNotice: String? = null,
     val errorMessage: String? = null
 )
 
@@ -294,7 +383,8 @@ class SchemesViewModel(private val repository: SchemesRepository) : ViewModel() 
             when (val res = repository.getSchemes(category, query)) {
                 is DataOutcome.Success -> _uiState.value = SchemesUiState(
                     schemes = res.data,
-                    fromCache = res.fromCache
+                    fromCache = res.fromCache,
+                    cacheNotice = res.cacheNotice
                 )
                 is DataOutcome.Failure -> _uiState.value = _uiState.value.copy(
                     isLoading = false,

@@ -305,7 +305,7 @@ fun WeatherDashboardScreen(
             }
 
             uiState.weather?.let { w ->
-                AgriSectionCard(containerColor = AgriGreenSoft) {
+                AgriSectionCard(containerColor = MaterialTheme.colorScheme.primaryContainer) {
                     Text(w.locationName, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text(
                         text = String.format(Locale.US, "Coordinates: %.4f, %.4f", w.latitude, w.longitude),

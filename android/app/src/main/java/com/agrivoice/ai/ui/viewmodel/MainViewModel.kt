@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -30,11 +31,21 @@ class MainViewModel(
     connectivityObserver: ConnectivityObserver
 ) : ViewModel() {
 
+    private val _prefsLoaded = MutableStateFlow(false)
+    val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
+
     val prefs: StateFlow<UserPrefsSnapshot> = prefsStore.prefsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = UserPrefsSnapshot()
     )
+
+    init {
+        viewModelScope.launch {
+            prefsStore.prefsFlow.first()
+            _prefsLoaded.value = true
+        }
+    }
 
     val isOnline: StateFlow<Boolean> = connectivityObserver.isOnline
 
@@ -121,6 +132,12 @@ class MainViewModel(
     fun completeOnboarding() {
         viewModelScope.launch {
             prefsStore.setOnboardingCompleted(true)
+        }
+    }
+
+    fun updateThemeMode(mode: String) {
+        viewModelScope.launch {
+            prefsStore.setThemeMode(mode)
         }
     }
 

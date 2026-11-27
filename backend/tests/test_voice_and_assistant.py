@@ -128,3 +128,61 @@ def test_voice_transcribe_honest_unconfigured_fallback(client, auth_headers):
     body = r_valid.json()
     assert body["is_available"] is False
     assert body["provider_used"] == "on_device_recommended"
+
+
+def test_assistant_greetings_paddy_water_empty_and_crop_context(client, auth_headers):
+    ai_rate_limiter.reset()
+    for greeting in ("Hi", "Hello"):
+        r_greet = client.post(
+            "/api/v1/assistant/ask",
+            headers=auth_headers,
+            json={"question": greeting, "language_code": "en"},
+        )
+        assert r_greet.status_code == 200
+        greet_body = r_greet.json()
+        assert greet_body["answer_text"]
+        assert greet_body["intent"] == "general"
+
+    r_weather = client.post(
+        "/api/v1/assistant/ask",
+        headers=auth_headers,
+        json={"question": "What is the weather today?", "language_code": "en"},
+    )
+    assert r_weather.status_code == 200
+    assert r_weather.json()["intent"] == "weather"
+
+    r_paddy = client.post(
+        "/api/v1/assistant/ask",
+        headers=auth_headers,
+        json={"question": "How much water does paddy need?", "language_code": "en"},
+    )
+    assert r_paddy.status_code == 200
+    paddy_body = r_paddy.json()
+    assert paddy_body["intent"] == "irrigation"
+    assert "paddy" in paddy_body["answer_text"].lower() or "flooding" in paddy_body["answer_text"].lower()
+
+    r_empty = client.post(
+        "/api/v1/assistant/ask",
+        headers=auth_headers,
+        json={"question": "", "language_code": "en"},
+    )
+    assert r_empty.status_code == 422
+
+    r_crop = client.post(
+        "/api/v1/assistant/ask",
+        headers=auth_headers,
+        json={
+            "question": "How do I treat this issue safely?",
+            "language_code": "en",
+            "crop_context": {
+                "crop_type": "Tomato",
+                "confidence_level": "medium",
+                "possible_causes": [{"name": "Leaf Spot Risk"}],
+                "safe_next_steps": ["Remove infected lower leaves and keep field drainage clear."],
+            },
+        },
+    )
+    assert r_crop.status_code == 200
+    crop_body = r_crop.json()
+    assert "tomato" in crop_body["answer_text"].lower() or "drainage" in crop_body["answer_text"].lower()
+

@@ -22,6 +22,7 @@ class AssistantService:
         language_code: str,
         session_id: Optional[str] = None,
         input_mode: str = "voice",
+        extra_context: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         sid = session_id or str(uuid.uuid4())
         lang_spec = get_language_spec(language_code)
@@ -56,6 +57,8 @@ class AssistantService:
             "primary_crops": user.preferences.primary_crops if user.preferences else [],
             "soil_type": user.preferences.soil_type if user.preferences else None,
         }
+        if extra_context:
+            context["crop_analysis"] = extra_context
 
         ai_resp = await self.ai_provider.generate_answer(
             question=question.strip(),

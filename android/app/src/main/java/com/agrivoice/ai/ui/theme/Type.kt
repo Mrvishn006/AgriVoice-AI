@@ -9,38 +9,32 @@ val AgriTypography = Typography(
     headlineLarge = TextStyle(
         fontSize = 26.sp,
         fontWeight = FontWeight.Bold,
-        lineHeight = 32.sp,
-        color = TextPrimary
+        lineHeight = 32.sp
     ),
     headlineMedium = TextStyle(
         fontSize = 22.sp,
         fontWeight = FontWeight.Bold,
-        lineHeight = 28.sp,
-        color = TextPrimary
+        lineHeight = 28.sp
     ),
     titleLarge = TextStyle(
         fontSize = 19.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 25.sp,
-        color = TextPrimary
+        lineHeight = 25.sp
     ),
     titleMedium = TextStyle(
         fontSize = 16.sp,
         fontWeight = FontWeight.SemiBold,
-        lineHeight = 22.sp,
-        color = TextPrimary
+        lineHeight = 22.sp
     ),
     bodyLarge = TextStyle(
         fontSize = 16.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 23.sp,
-        color = TextPrimary
+        lineHeight = 23.sp
     ),
     bodyMedium = TextStyle(
         fontSize = 14.sp,
         fontWeight = FontWeight.Normal,
-        lineHeight = 20.sp,
-        color = TextSecondary
+        lineHeight = 20.sp
     ),
     labelLarge = TextStyle(
         fontSize = 15.sp,

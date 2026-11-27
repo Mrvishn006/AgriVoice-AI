@@ -82,21 +82,89 @@ class RuleBasedAgriEngine:
     @staticmethod
     def detect_intent(text: str) -> str:
         q = text.lower()
-        if any(k in q for k in ["yellow", "spot", "curl", "pest", "worm", "disease", "blight", "పసుపు", "ఆకు", "పురుగు", "తెగులు", "पील", "पत्त", "कीट", "रोग"]):
+        if any(k in q for k in ["yellow", "spot", "curl", "pest", "worm", "disease", "blight", "leaf", "fung", "పసుపు", "ఆకు", "పురుగు", "తెగులు", "पील", "पत्त", "कीट", "रोग", "बीमार"]):
             return "crop_health"
-        if any(k in q for k in ["irrigat", "water", "drip", "moisture", "నీరు", "తడి", "పారుదల", "सिंचाई", "पानी"]):
+        if any(k in q for k in ["irrigat", "irigat", "water", "drip", "moisture", "paddy water", "నీరు", "తడి", "పారుదల", "सिंचाई", "पानी"]):
             return "irrigation"
-        if any(k in q for k in ["weather", "rain", "wind", "temp", "వాతావరణం", "వర్షం", "मौसम", "बारिश"]):
+        if any(k in q for k in ["weather", "whether", "wether", "rain", "wind", "temp", "forecast", "వాతావరణం", "వర్షం", "मौसम", "बारिश"]):
             return "weather"
-        if any(k in q for k in ["price", "mandi", "rate", "market", "ధర", "మార్కెట్", "మండి", "भाव", "मंडी", "बाजार"]):
+        if any(k in q for k in ["price", "mandi", "rate", "market", "cotton price", "ధర", "మార్కెట్", "మండి", "भाव", "मंडी", "बाजार"]):
             return "market_price"
-        if any(k in q for k in ["fertiliz", "urea", "dap", "npk", "manure", "ఎరువు", "యూరియా", "खाद", "यूरिया"]):
+        if any(k in q for k in ["fertiliz", "fertliz", "urea", "dap", "npk", "manure", "ఎరువు", "యూరియా", "खाद", "यूरिया"]):
             return "fertilizer"
-        if any(k in q for k in ["scheme", "pm-kisan", "subsidy", "insurance", "pmfby", "పథకం", "రాయితీ", "योजना", "सब्सिडी", "बीमा"]):
+        if any(k in q for k in ["scheme", "pm-kisan", "pmkisan", "subsidy", "insurance", "pmfby", "kcc", "పథకం", "రాయితీ", "योजना", "सब्सिडी", "बीमा"]):
             return "govt_scheme"
         if any(k in q for k in ["seed", "sow", "harvest", "soil", "విత్తన", "నాటు", "కోత", "बीज", "बुवाई", "कटाई"]):
             return "cultivation"
         return "general"
+
+    def _crop_consultation_answer(self, lang: str, question: str, crop_ctx: dict[str, Any]) -> AIResponse:
+        q = question.lower()
+        crop_name = crop_ctx.get("crop_type") or "your crop"
+        causes = crop_ctx.get("possible_causes") or []
+        steps = crop_ctx.get("safe_next_steps") or []
+        prevention = crop_ctx.get("prevention_guidance") or []
+        conf = crop_ctx.get("confidence_level", "low")
+
+        first_cause = causes[0]["name"] if causes and isinstance(causes[0], dict) else "an unconfirmed stress or disease"
+        if any(k in q for k in ["prevent", "again", "future", "stop", "నివారణ", "మళ్ళీ", "रोक", "बचाव", "दोबारा"]):
+            pts = "; ".join(prevention[:3]) if prevention else "Use certified seeds, good drainage, and sticky traps."
+            ans = (
+                f"{crop_name} పంటలో ఇది మళ్లీ రాకుండా చేయడానికి: {pts}"
+                if lang == "te"
+                else f"{crop_name} में दोबारा बचाव के लिए: {pts}"
+                if lang == "hi"
+                else f"To prevent this issue in {crop_name} again: {pts}"
+            )
+            return AIResponse(
+                answer_text=ans,
+                intent="crop_health",
+                follow_up_questions=[
+                    "What safe steps should I do today?" if lang == "en" else "ఈరోజు ఏం చేయాలి?" if lang == "te" else "आज क्या कदम उठाएं?"
+                ],
+                confidence_note=f"Grounded in your uploaded Crop Doctor analysis (confidence: {conf}).",
+                provider_used="rule_based_crop_consultation",
+                is_live_ai=False,
+            )
+
+        if any(k in q for k in ["do now", "next", "treat", "spray", "action", "remedy", "ఏం చేయ", "చర్య", "మందు", "क्या कर", "उपचार", "दवा"]):
+            pts = "; ".join(steps[:3]) if steps else "Inspect leaf undersides in daylight, clear drainage, and consult your local KVK."
+            ans = (
+                f"{crop_name} కోసం తక్షణ సురక్షిత చర్యలు ({conf} నమ్మకం): {pts}"
+                if lang == "te"
+                else f"{crop_name} के लिए सुरक्षित अगले कदम ({conf} विश्वास): {pts}"
+                if lang == "hi"
+                else f"Safe immediate actions for {crop_name} ({conf} confidence): {pts}"
+            )
+            return AIResponse(
+                answer_text=ans,
+                intent="crop_health",
+                follow_up_questions=[
+                    "Can I prevent this from happening again?" if lang == "en" else "ఇది మళ్లీ రాకుండా ఎలా ఆపాలి?" if lang == "te" else "इसे दोबारा होने से कैसे रोकें?"
+                ],
+                confidence_note="Do not spray unverified chemical dosages; confirm with KVK.",
+                provider_used="rule_based_crop_consultation",
+                is_live_ai=False,
+            )
+
+        ans = (
+            f"మీ {crop_name} ఫోటో ప్రాథమిక అంచనా ({conf} నమ్మకం): {first_cause}. నిర్ధారణకు పొలంలో ఆకుల అడుగు భాగం మరియు నీటి నిల్వ చూడండి."
+            if lang == "te"
+            else f"आपकी {crop_name} फोटो की प्रारंभिक जांच ({conf} स्तर): {first_cause}। पक्की पहचान के लिए पत्तियों के नीचे और जल निकासी की जांच करें।"
+            if lang == "hi"
+            else f"Based on your uploaded {crop_name} check ({conf} confidence), the leading possibility is: {first_cause}. This is preliminary guidance, not a confirmed lab diagnosis."
+        )
+        return AIResponse(
+            answer_text=ans,
+            intent="crop_health",
+            follow_up_questions=[
+                "What should I do now?" if lang == "en" else "ఇప్పుడు ఏం చేయాలి?" if lang == "te" else "अब क्या करना चाहिए?",
+                "Can I prevent this from happening again?" if lang == "en" else "మళ్లీ రాకుండా ఎలా నివారించాలి?" if lang == "te" else "दोबारा न हो इसके लिए क्या करें?",
+            ],
+            confidence_note="Grounded in your uploaded Crop Doctor analysis.",
+            provider_used="rule_based_crop_consultation",
+            is_live_ai=False,
+        )
 
     def answer(
         self,
@@ -108,6 +176,38 @@ class RuleBasedAgriEngine:
         lang = get_language_spec(language_code).code
         q = question.lower()
         hist = history or []
+
+        crop_ctx = (context or {}).get("crop_analysis")
+        if isinstance(crop_ctx, dict) and crop_ctx:
+            return self._crop_consultation_answer(lang, question, crop_ctx)
+
+        if any(k in q for k in ["paddy", "rice", "వరి", "धान"]) and any(k in q for k in ["water", "irrigat", "నీరు", "पानी", "सिंचाई"]):
+            if lang == "te":
+                return AIResponse(
+                    answer_text="వరి పంటకు నాట్లు వేసిన తర్వాత 2-5 సెం.మీ. నీటి నిల్వ సరిపోతుంది; పిలకలు మరియు కంకి దశల్లో నీటి ఎద్దడి లేకుండా చూసి, కోతకు 10-15 రోజుల ముందు నీరు ఆపండి.",
+                    intent="irrigation",
+                    follow_up_questions=["మీ వరి పంట ఇప్పుడు ఏ దశలో ఉంది?", "మీ ప్రాంతపు నేల రకం ఏమిటి?"],
+                    confidence_note="వరి నీటి యాజమాన్య మార్గదర్శకం (Rule-based Fallback). ఖచ్చితమైన వాతావరణ ఆధారిత సలహాకు సిఫార్సు విభాగం చూడండి.",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            if lang == "hi":
+                return AIResponse(
+                    answer_text="धान की फसल में रोपाई के बाद खेत में 2–5 सेमी पानी बनाए रखना पर्याप्त होता है। कल्ले फूटने और बाली निकलने की अवस्था सबसे महत्वपूर्ण है; कटाई से 10–15 दिन पहले पानी बंद करें।",
+                    intent="irrigation",
+                    follow_up_questions=["आपकी धान की फसल अभी किस अवस्था में है?", "आपके खेत की मिट्टी कैसी है?"],
+                    confidence_note="धान सिंचाई मार्गदर्शन (Rule-based Fallback)। मौसम आधारित सलाह के लिए सिंचाई सलाहकार देखें।",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                )
+            return AIResponse(
+                answer_text="Paddy generally thrives with shallow 2–5 cm standing water (or Alternate Wetting and Drying) during active tillering and panicle initiation, rather than deep continuous flooding. Drain the field 10–15 days before harvest.",
+                intent="irrigation",
+                follow_up_questions=["What growth stage is your paddy in right now?", "Is your soil clayey or loamy?"],
+                confidence_note="Paddy water management guide (Rule-based Fallback); open Irrigation Advisor for rainfall-adjusted timing.",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+            )
 
         # Multi-turn conversation state inspection for crop health / cotton yellowing
         user_turns = [h["message_text"].lower() for h in hist if h.get("role") == "user"]

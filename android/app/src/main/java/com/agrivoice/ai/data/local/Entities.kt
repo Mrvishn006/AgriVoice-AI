@@ -42,7 +42,9 @@ data class KnowledgeCacheEntity(
     val title: String,
     val summary: String,
     val keyStepsJson: String,
-    val cropsApplicableJson: String
+    val cropsApplicableJson: String,
+    val source: String = "ICAR / KVK Agricultural Extension Advisory",
+    val updatedAt: String = "2026-11-01"
 )
 
 @Entity(tableName = "schemes_cache")

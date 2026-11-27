@@ -202,11 +202,11 @@ private fun PermissionCard(
             if (granted) {
                 androidx.compose.material3.Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = com.agrivoice.ai.ui.theme.AgriGreenSoft
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
                         text = grantedLabel,
-                        color = AgriGreenPrimary,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )

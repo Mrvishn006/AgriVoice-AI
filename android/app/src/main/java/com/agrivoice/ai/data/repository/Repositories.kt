@@ -12,9 +12,11 @@ import com.agrivoice.ai.data.local.PendingSyncEntity
 import com.agrivoice.ai.data.local.SchemeCacheEntity
 import com.agrivoice.ai.data.local.UserPreferencesStore
 import com.agrivoice.ai.data.local.WeatherCacheEntity
+import com.agrivoice.ai.BuildConfig
 import com.agrivoice.ai.data.remote.ApiClientProvider
 import com.agrivoice.ai.data.remote.AssistantAskRequestDto
 import com.agrivoice.ai.data.remote.AssistantAskResponseDto
+import com.agrivoice.ai.data.remote.ConnectivityObserver
 import com.agrivoice.ai.data.remote.CropDoctorResponseDto
 import com.agrivoice.ai.data.remote.CropInfoDto
 import com.agrivoice.ai.data.remote.GeocodedLocationItemDto
@@ -25,6 +27,7 @@ import com.agrivoice.ai.data.remote.KnowledgeArticleDto
 import com.agrivoice.ai.data.remote.LanguageInfoDto
 import com.agrivoice.ai.data.remote.LoginRequestDto
 import com.agrivoice.ai.data.remote.MandiPriceResponseDto
+import com.agrivoice.ai.data.remote.NetworkErrorClassifier
 import com.agrivoice.ai.data.remote.ProfileUpdateRequestDto
 import com.agrivoice.ai.data.remote.RegisterRequestDto
 import com.agrivoice.ai.data.remote.SpeechTranscribeResponseDto
@@ -48,13 +51,25 @@ sealed class DataOutcome<out T> {
     data class Success<T>(
         val data: T,
         val fromCache: Boolean = false,
-        val cachedAtEpochMs: Long? = null
+        val cachedAtEpochMs: Long? = null,
+        val cacheNotice: String? = null
     ) : DataOutcome<T>()
 
     data class Failure(val message: String) : DataOutcome<Nothing>()
 }
 
+private suspend fun classifyThrowable(
+    throwable: Throwable?,
+    connectivityObserver: ConnectivityObserver?,
+    prefsStore: UserPreferencesStore?
+): String {
+    val isOnline = connectivityObserver?.isOnline?.value ?: true
+    val url = prefsStore?.getSnapshot()?.backendBaseUrl ?: BuildConfig.DEFAULT_BASE_URL
+    return NetworkErrorClassifier.classify(throwable, isOnline, url).userMessage
+}
+
 interface AuthGateway {
+    val lastAuthFailure: String?
     suspend fun ensureAuthenticated(): Boolean
     suspend fun checkHealthAndRefresh(): Boolean
     suspend fun registerOrLogin(phone: String, pin: String, fullName: String, languageCode: String): DataOutcome<Unit>
@@ -69,18 +84,32 @@ class AuthRepository(
     private val apiProvider: ApiClientProvider,
     private val prefsStore: UserPreferencesStore,
     private val db: AgriDatabase,
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val connectivityObserver: ConnectivityObserver? = null
 ) : AuthGateway {
+
+    @Volatile
+    override var lastAuthFailure: String? = null
+        private set
 
     override suspend fun ensureAuthenticated(): Boolean {
         val snap = prefsStore.getSnapshot()
-        if (snap.authToken.isNotBlank()) return true
+        if (snap.authToken.isNotBlank()) {
+            lastAuthFailure = null
+            return true
+        }
 
         val phone = snap.phoneNumber.ifBlank { "9000${(100000..999999).random()}" }
         val pin = "1234"
-        return when (registerOrLogin(phone, pin, snap.fullName.ifBlank { "Farmer" }, snap.preferredLanguage)) {
-            is DataOutcome.Success -> true
-            is DataOutcome.Failure -> false
+        return when (val res = registerOrLogin(phone, pin, snap.fullName.ifBlank { "Farmer" }, snap.preferredLanguage)) {
+            is DataOutcome.Success -> {
+                lastAuthFailure = null
+                true
+            }
+            is DataOutcome.Failure -> {
+                lastAuthFailure = res.message
+                false
+            }
         }
     }
 
@@ -150,10 +179,10 @@ class AuthRepository(
             )
             DataOutcome.Success(Unit)
         } catch (e: HttpException) {
-            val msg = if (e.code() == 401) "Invalid phone number or PIN." else "Server error (${e.code()})"
+            val msg = if (e.code() == 401) "Invalid phone number or PIN." else classifyThrowable(e, connectivityObserver, prefsStore)
             DataOutcome.Failure(msg)
         } catch (e: Exception) {
-            DataOutcome.Failure(e.message ?: "Unable to connect to AgriVoice server.")
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 
@@ -235,7 +264,12 @@ class AuthRepository(
 interface VoiceAssistantGateway {
     fun observeMessages(): Flow<List<ConversationEntity>>
     suspend fun syncFromServer(): DataOutcome<Unit>
-    suspend fun ask(question: String, languageCode: String, inputMode: String): DataOutcome<AssistantAskResponseDto>
+    suspend fun ask(
+        question: String,
+        languageCode: String,
+        inputMode: String,
+        cropContext: Map<String, Any>? = null
+    ): DataOutcome<AssistantAskResponseDto>
     suspend fun transcribeAudioClip(audioFile: File, languageCode: String): DataOutcome<SpeechTranscribeResponseDto>
     suspend fun clearHistory(): DataOutcome<Unit>
 }
@@ -244,10 +278,52 @@ class VoiceAssistantRepository(
     private val apiProvider: ApiClientProvider,
     private val db: AgriDatabase,
     private val authGateway: AuthGateway,
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) : VoiceAssistantGateway {
 
     private var activeSessionId: String = UUID.randomUUID().toString()
+
+    private fun isSimpleGreeting(text: String): Boolean {
+        val clean = text.trim().lowercase().trim('!', '.', '?', ',')
+        return clean in setOf(
+            "hi", "hii", "hello", "helo", "hey", "namaste", "namaskaram",
+            "good morning", "good evening", "నమస్కారం", "హలో", "హాయ్", "नमस्ते", "नमस्कार", "हेलो"
+        )
+    }
+
+    private fun localGreetingFallback(languageCode: String): AssistantAskResponseDto {
+        val (text, followUps, bcp) = when (languageCode.lowercase()) {
+            "te" -> Triple(
+                "నమస్కారం! నేను అగ్రివాయిస్ AI. పంట ఆరోగ్యం, వాతావరణం, నీటిపారుదల, మండి ధరలు లేదా ప్రభుత్వ పథకాల గురించి అడగండి.",
+                listOf("ఈరోజు వాతావరణం ఎలా ఉంది?", "వరి పంటకు ఎంత నీరు అవసరం?"),
+                "te-IN"
+            )
+            "hi" -> Triple(
+                "नमस्कार! मैं एग्रीवॉइस AI हूँ। आप मुझसे फसल रोग, मौसम, सिंचाई, मंडी भाव या सरकारी योजनाओं के बारे में पूछ सकते हैं।",
+                listOf("आज का मौसम कैसा है?", "धान की फसल को कितना पानी चाहिए?"),
+                "hi-IN"
+            )
+            else -> Triple(
+                "Namaskaram! I am AgriVoice AI, your farming companion. Ask me about crop diseases, weather, irrigation, mandi prices, or government schemes.",
+                listOf("What is the weather today?", "How much water does paddy need?"),
+                "en-IN"
+            )
+        }
+        return AssistantAskResponseDto(
+            sessionId = activeSessionId,
+            languageCode = languageCode,
+            bcp47Locale = bcp,
+            answerText = text,
+            intent = "general",
+            followUpQuestions = followUps,
+            confidenceNote = "Local greeting response (connect to AgriVoice server for full AI & live data).",
+            providerUsed = "offline_local_greeting",
+            isLiveAi = false,
+            createdAt = ""
+        )
+    }
 
     override fun observeMessages(): Flow<List<ConversationEntity>> = db.conversationDao().observeAll()
 
@@ -284,7 +360,8 @@ class VoiceAssistantRepository(
     override suspend fun ask(
         question: String,
         languageCode: String,
-        inputMode: String
+        inputMode: String,
+        cropContext: Map<String, Any>?
     ): DataOutcome<AssistantAskResponseDto> {
         val trimmed = question.trim()
         if (trimmed.isEmpty()) {
@@ -302,17 +379,39 @@ class VoiceAssistantRepository(
 
         return try {
             if (!authGateway.ensureAuthenticated()) {
+                if (isSimpleGreeting(trimmed)) {
+                    val localResp = localGreetingFallback(languageCode)
+                    db.conversationDao().insert(
+                        ConversationEntity(
+                            sessionId = localResp.sessionId,
+                            role = "assistant",
+                            languageCode = localResp.languageCode,
+                            messageText = localResp.answerText,
+                            inputMode = inputMode,
+                            intent = localResp.intent,
+                            followUpQuestionsJson = gson.toJson(localResp.followUpQuestions),
+                            confidenceNote = localResp.confidenceNote
+                        )
+                    )
+                    return DataOutcome.Success(localResp)
+                }
                 queueQuestionForSync(trimmed, languageCode, inputMode)
-                return DataOutcome.Failure("Offline: your question is saved and queued to send when internet returns.")
-            }
-            val resp = apiProvider.service().askAssistant(
-                AssistantAskRequestDto(
-                    question = trimmed,
-                    languageCode = languageCode,
-                    sessionId = activeSessionId,
-                    inputMode = inputMode
+                return DataOutcome.Failure(
+                    authGateway.lastAuthFailure
+                        ?: classifyThrowable(null, connectivityObserver, prefsStore)
                 )
-            )
+            }
+            val resp = withExponentialBackoff("VoiceAssistant") {
+                apiProvider.service().askAssistant(
+                    AssistantAskRequestDto(
+                        question = trimmed,
+                        languageCode = languageCode,
+                        sessionId = activeSessionId,
+                        inputMode = inputMode,
+                        cropContext = cropContext
+                    )
+                )
+            }
             activeSessionId = resp.sessionId
             db.conversationDao().insert(
                 ConversationEntity(
@@ -328,8 +427,24 @@ class VoiceAssistantRepository(
             )
             DataOutcome.Success(resp)
         } catch (e: Exception) {
+            if (isSimpleGreeting(trimmed)) {
+                val localResp = localGreetingFallback(languageCode)
+                db.conversationDao().insert(
+                    ConversationEntity(
+                        sessionId = localResp.sessionId,
+                        role = "assistant",
+                        languageCode = localResp.languageCode,
+                        messageText = localResp.answerText,
+                        inputMode = inputMode,
+                        intent = localResp.intent,
+                        followUpQuestionsJson = gson.toJson(localResp.followUpQuestions),
+                        confidenceNote = localResp.confidenceNote
+                    )
+                )
+                return DataOutcome.Success(localResp)
+            }
             queueQuestionForSync(trimmed, languageCode, inputMode)
-            DataOutcome.Failure("Connection issue: question queued for sync (${e.message ?: "network error"}). Check server URL in Profile & Settings.")
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 
@@ -405,7 +520,9 @@ interface CropDoctorGateway {
 
 class CropDoctorRepository(
     private val apiProvider: ApiClientProvider,
-    private val authGateway: AuthGateway
+    private val authGateway: AuthGateway,
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) : CropDoctorGateway {
 
     override suspend fun analyzeImage(
@@ -421,7 +538,10 @@ class CropDoctorRepository(
         }
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure("Please connect to the AgriVoice backend server to analyze crop photos.")
+                return DataOutcome.Failure(
+                    authGateway.lastAuthFailure
+                        ?: classifyThrowable(null, connectivityObserver, prefsStore)
+                )
             }
             val reqFile = imageFile.asRequestBody("image/jpeg".toMediaType())
             val imagePart = MultipartBody.Part.createFormData("image", imageFile.name, reqFile)
@@ -436,16 +556,18 @@ class CropDoctorRepository(
             )
             DataOutcome.Success(resp)
         } catch (e: Exception) {
-            DataOutcome.Failure(e.message ?: "Failed to upload crop photo for analysis.")
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 
     override suspend fun getHistory(): DataOutcome<List<CropDoctorResponseDto>> {
         return try {
-            if (!authGateway.ensureAuthenticated()) return DataOutcome.Failure("Offline")
+            if (!authGateway.ensureAuthenticated()) {
+                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
+            }
             DataOutcome.Success(apiProvider.service().getCropDoctorHistory())
         } catch (e: Exception) {
-            DataOutcome.Failure(e.message ?: "Unable to fetch Crop Doctor history.")
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 }
@@ -459,7 +581,9 @@ class WeatherRepository(
     private val apiProvider: ApiClientProvider,
     private val db: AgriDatabase,
     private val authGateway: AuthGateway,
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) : WeatherGateway {
 
     override suspend fun fetchWeather(
@@ -469,7 +593,7 @@ class WeatherRepository(
     ): DataOutcome<WeatherResponseDto> {
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                throw IllegalStateException("Server unreachable")
+                throw IllegalStateException(authGateway.lastAuthFailure ?: "Authentication/server connection failed")
             }
             val resp = withExponentialBackoff("WeatherRepository") {
                 apiProvider.service().getWeather(lat, lon, locationName)
@@ -488,12 +612,13 @@ class WeatherRepository(
             DataOutcome.Success(resp, fromCache = false, cachedAtEpochMs = nowMs)
         } catch (e: Exception) {
             Log.w("WeatherRepository", "Live weather fetch failed, checking Room cache", e)
+            val reason = classifyThrowable(e, connectivityObserver, prefsStore)
             val cached = db.weatherCacheDao().getLatest()
             if (cached != null) {
                 val dto = gson.fromJson(cached.payloadJson, WeatherResponseDto::class.java)
-                DataOutcome.Success(dto, fromCache = true, cachedAtEpochMs = cached.savedAtEpochMs)
+                DataOutcome.Success(dto, fromCache = true, cachedAtEpochMs = cached.savedAtEpochMs, cacheNotice = reason)
             } else {
-                DataOutcome.Failure(e.message ?: "Weather unavailable offline.")
+                DataOutcome.Failure(reason)
             }
         }
     }
@@ -505,7 +630,7 @@ class WeatherRepository(
         }
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure("Connect to internet/server to search locations.")
+                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
             }
             val results = withExponentialBackoff("WeatherGeocode") {
                 apiProvider.service().geocodeLocation(clean)
@@ -513,7 +638,7 @@ class WeatherRepository(
             DataOutcome.Success(results)
         } catch (e: Exception) {
             Log.w("WeatherRepository", "Location search failed for '$clean'", e)
-            DataOutcome.Failure(e.message ?: "Unable to search locations right now.")
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 }
@@ -526,7 +651,9 @@ class MandiRepository(
     private val apiProvider: ApiClientProvider,
     private val db: AgriDatabase,
     private val authGateway: AuthGateway,
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) : MandiGateway {
 
     override suspend fun fetchPrices(
@@ -537,7 +664,7 @@ class MandiRepository(
         val key = "${commodity.orEmpty()}|${state.orEmpty()}|${market.orEmpty()}"
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                throw IllegalStateException("Server unreachable")
+                throw IllegalStateException(authGateway.lastAuthFailure ?: "Server connection failed")
             }
             val resp = withExponentialBackoff {
                 apiProvider.service().getMandiPrices(
@@ -552,12 +679,13 @@ class MandiRepository(
             )
             DataOutcome.Success(resp, fromCache = false, cachedAtEpochMs = nowMs)
         } catch (e: Exception) {
+            val reason = classifyThrowable(e, connectivityObserver, prefsStore)
             val cached = db.mandiCacheDao().getByKey(key)
             if (cached != null) {
                 val dto = gson.fromJson(cached.payloadJson, MandiPriceResponseDto::class.java)
-                DataOutcome.Success(dto, fromCache = true, cachedAtEpochMs = cached.savedAtEpochMs)
+                DataOutcome.Success(dto, fromCache = true, cachedAtEpochMs = cached.savedAtEpochMs, cacheNotice = reason)
             } else {
-                DataOutcome.Failure(e.message ?: "Unable to fetch mandi prices.")
+                DataOutcome.Failure(reason)
             }
         }
     }
@@ -653,17 +781,22 @@ class AlertRepository(
 
 class IrrigationRepository(
     private val apiProvider: ApiClientProvider,
-    private val authGateway: AuthGateway
+    private val authGateway: AuthGateway,
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) {
     suspend fun getAdvice(request: IrrigationAdviceRequestDto): DataOutcome<IrrigationAdviceResponseDto> {
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure("Unable to reach AgriVoice server for weather-aware irrigation advice.")
+                return DataOutcome.Failure(
+                    authGateway.lastAuthFailure
+                        ?: classifyThrowable(null, connectivityObserver, prefsStore)
+                )
             }
             val resp = apiProvider.service().adviseIrrigation(request)
             DataOutcome.Success(resp)
         } catch (e: Exception) {
-            DataOutcome.Failure(e.message ?: "Failed to generate irrigation advice.")
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 }
@@ -672,7 +805,9 @@ class KnowledgeRepository(
     private val apiProvider: ApiClientProvider,
     private val db: AgriDatabase,
     private val authGateway: AuthGateway,
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) {
     private val strListType = object : TypeToken<List<String>>() {}.type
 
@@ -682,7 +817,9 @@ class KnowledgeRepository(
         languageCode: String = "en"
     ): DataOutcome<List<KnowledgeArticleDto>> {
         return try {
-            if (!authGateway.ensureAuthenticated()) throw IllegalStateException("Offline")
+            if (!authGateway.ensureAuthenticated()) {
+                throw IllegalStateException(authGateway.lastAuthFailure ?: "Backend connection failed")
+            }
             val list = withExponentialBackoff {
                 apiProvider.service().getKnowledge(
                     category = category?.takeIf { it != "all" },
@@ -701,7 +838,9 @@ class KnowledgeRepository(
                                 title = it.title,
                                 summary = it.summary,
                                 keyStepsJson = gson.toJson(it.keySteps),
-                                cropsApplicableJson = gson.toJson(it.cropsApplicable)
+                                cropsApplicableJson = gson.toJson(it.cropsApplicable),
+                                source = it.source,
+                                updatedAt = it.updatedAt
                             )
                         }
                     )
@@ -709,6 +848,7 @@ class KnowledgeRepository(
             }
             DataOutcome.Success(list, fromCache = false)
         } catch (e: Exception) {
+            val reason = classifyThrowable(e, connectivityObserver, prefsStore)
             val cached = db.knowledgeCacheDao().getAll()
             if (cached.isNotEmpty()) {
                 val mapped = cached.map {
@@ -720,15 +860,17 @@ class KnowledgeRepository(
                         summary = it.summary,
                         keySteps = gson.fromJson(it.keyStepsJson, strListType),
                         cropsApplicable = gson.fromJson(it.cropsApplicableJson, strListType),
-                        languageCode = languageCode
+                        languageCode = languageCode,
+                        source = it.source,
+                        updatedAt = it.updatedAt
                     )
                 }.filter { art ->
                     (category == null || category == "all" || art.category == category) &&
                         (query.isNullOrBlank() || art.title.contains(query, ignoreCase = true) || art.summary.contains(query, ignoreCase = true))
                 }
-                DataOutcome.Success(mapped, fromCache = true)
+                DataOutcome.Success(mapped, fromCache = true, cacheNotice = reason)
             } else {
-                DataOutcome.Failure(e.message ?: "Unable to load farming knowledge.")
+                DataOutcome.Failure(reason)
             }
         }
     }
@@ -738,11 +880,15 @@ class SchemesRepository(
     private val apiProvider: ApiClientProvider,
     private val db: AgriDatabase,
     private val authGateway: AuthGateway,
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val prefsStore: UserPreferencesStore? = null
 ) {
     suspend fun getSchemes(category: String?, query: String?): DataOutcome<List<GovernmentSchemeDto>> {
         return try {
-            if (!authGateway.ensureAuthenticated()) throw IllegalStateException("Offline")
+            if (!authGateway.ensureAuthenticated()) {
+                throw IllegalStateException(authGateway.lastAuthFailure ?: "Backend connection failed")
+            }
             val list = withExponentialBackoff {
                 apiProvider.service().getSchemes(
                     category = category?.takeIf { it != "all" },
@@ -767,6 +913,7 @@ class SchemesRepository(
             }
             DataOutcome.Success(list, fromCache = false)
         } catch (e: Exception) {
+            val reason = classifyThrowable(e, connectivityObserver, prefsStore)
             val cached = db.schemeCacheDao().getAll()
             if (cached.isNotEmpty()) {
                 val mapped = cached.map {
@@ -775,9 +922,9 @@ class SchemesRepository(
                     (category == null || category == "all" || s.category.contains(category, ignoreCase = true)) &&
                         (query.isNullOrBlank() || s.name.contains(query, ignoreCase = true) || s.shortName.contains(query, ignoreCase = true))
                 }
-                DataOutcome.Success(mapped, fromCache = true)
+                DataOutcome.Success(mapped, fromCache = true, cacheNotice = reason)
             } else {
-                DataOutcome.Failure(e.message ?: "Unable to load government schemes.")
+                DataOutcome.Failure(reason)
             }
         }
     }

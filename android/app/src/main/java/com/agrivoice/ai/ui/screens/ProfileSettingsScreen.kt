@@ -61,6 +61,7 @@ fun ProfileSettingsScreen(
     onOpenDiagnostics: () -> Unit,
     onSaveProfile: (name: String, district: String, state: String, primaryCrop: String, soil: String, irrigation: String) -> Unit,
     onSaveVoiceSettings: (autoSpeak: Boolean, speed: Float) -> Unit,
+    onSelectThemeMode: (mode: String) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
     onSaveBackendUrl: (url: String) -> Unit,
     onRegisterOrLogin: (phone: String, pin: String, fullName: String) -> Unit,
@@ -142,6 +143,21 @@ fun ProfileSettingsScreen(
             statusMessage?.let { msg ->
                 StatusBanner(text = msg)
                 OutlinedButton(onClick = onDismissStatus) { Text("OK") }
+            }
+
+            // Theme Appearance (System / Light / Dark)
+            AgriSectionCard {
+                Text("App Appearance Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("system" to "System Default", "light" to "Light Mode", "dark" to "Dark Mode").forEach { (modeKey, modeLabel) ->
+                        FilterChip(
+                            selected = prefs.themeMode == modeKey,
+                            onClick = { onSelectThemeMode(modeKey) },
+                            label = { Text(modeLabel) }
+                        )
+                    }
+                }
             }
 
             // Language Card

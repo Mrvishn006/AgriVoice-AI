@@ -20,7 +20,7 @@ class AppViewModelFactory(private val app: AgriVoiceApplication) : ViewModelProv
             modelClass.isAssignableFrom(VoiceAssistantViewModel::class.java) ->
                 VoiceAssistantViewModel(app.voiceAssistantRepository) as T
             modelClass.isAssignableFrom(CropDoctorViewModel::class.java) ->
-                CropDoctorViewModel(app.cropDoctorRepository) as T
+                CropDoctorViewModel(app.cropDoctorRepository, app.voiceAssistantRepository) as T
             modelClass.isAssignableFrom(WeatherViewModel::class.java) ->
                 WeatherViewModel(app.weatherRepository, app.deviceLocationManager) as T
             modelClass.isAssignableFrom(MandiViewModel::class.java) ->

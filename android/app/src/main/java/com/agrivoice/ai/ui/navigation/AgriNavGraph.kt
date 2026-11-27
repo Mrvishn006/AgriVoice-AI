@@ -56,6 +56,7 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
     val diagnosticsVm: DiagnosticsViewModel = viewModel(factory = factory)
 
     val prefs by mainVm.prefs.collectAsState()
+    val prefsLoaded by mainVm.prefsLoaded.collectAsState()
     val isOnline by mainVm.isOnline.collectAsState()
     val pendingSyncCount by mainVm.pendingSyncCount.collectAsState()
     val alerts by mainVm.alerts.collectAsState()
@@ -69,6 +70,7 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
     ) {
         composable(Screen.Splash.route) {
             SplashScreen(
+                prefsLoaded = prefsLoaded,
                 onboardingCompleted = prefs.onboardingCompleted,
                 permissionsReviewed = prefs.permissionsReviewed,
                 onStartupInit = { mainVm.runStartupInitialization() },
@@ -193,20 +195,28 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                 onClearHistory = { voiceVm.clearHistory() },
                 onConsumeSpokenEvent = { voiceVm.consumeSpokenEvent() },
                 onDismissError = { voiceVm.dismissError() },
+                onOpenServerSettings = { navController.navigate(Screen.Profile.route) },
                 onBack = { navController.popBackStack() }
             )
         }
 
         composable(Screen.CropDoctor.route) {
             val uiState by cropDoctorVm.uiState.collectAsState()
+            val voiceInput = remember { app.createVoiceInputManager() }
             CropDoctorScreen(
                 languageCode = prefs.preferredLanguage,
                 defaultCrop = prefs.primaryCrop,
+                autoSpeak = prefs.autoSpeakResponses,
+                voiceSpeed = prefs.voiceSpeed,
                 uiState = uiState,
+                voiceInputManager = voiceInput,
+                voiceOutputManager = app.voiceOutputManager,
                 onLoadHistory = { cropDoctorVm.loadHistory() },
                 onAnalyze = { file, crop, age, sym, area ->
                     cropDoctorVm.analyzeCropPhoto(file, crop, age, sym, area, prefs.preferredLanguage)
                 },
+                onAskConsultation = { q -> cropDoctorVm.askConsultationQuestion(q, prefs.preferredLanguage) },
+                onConsumeConsultSpeech = { cropDoctorVm.consumeConsultationSpeech() },
                 onClearResult = { cropDoctorVm.clearResult() },
                 onBack = { navController.popBackStack() }
             )
@@ -238,9 +248,13 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
 
         composable(Screen.Mandi.route) {
             val uiState by mandiVm.uiState.collectAsState()
+            val voiceInput = remember { app.createVoiceInputManager() }
             MandiPricesScreen(
                 languageCode = prefs.preferredLanguage,
+                voiceSpeed = prefs.voiceSpeed,
                 uiState = uiState,
+                voiceInputManager = voiceInput,
+                voiceOutputManager = app.voiceOutputManager,
                 onSearch = { c, s, m -> mandiVm.loadPrices(c, s, m) },
                 onBack = { navController.popBackStack() }
             )
@@ -248,13 +262,17 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
 
         composable(Screen.Irrigation.route) {
             val uiState by irrigationVm.uiState.collectAsState()
+            val voiceInput = remember { app.createVoiceInputManager() }
             IrrigationAdvisorScreen(
                 languageCode = prefs.preferredLanguage,
+                voiceSpeed = prefs.voiceSpeed,
                 defaultCrop = prefs.primaryCrop,
                 defaultLocation = prefs.district,
                 defaultSoil = prefs.soilType,
                 defaultMethod = prefs.irrigationMethod,
                 uiState = uiState,
+                voiceInputManager = voiceInput,
+                voiceOutputManager = app.voiceOutputManager,
                 onRequestAdvice = { crop, soil, method, stage, loc ->
                     irrigationVm.requestAdvice(
                         crop = crop,
@@ -289,8 +307,18 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
             val uiState by schemesVm.uiState.collectAsState()
             GovernmentSchemesScreen(
                 languageCode = prefs.preferredLanguage,
+                voiceSpeed = prefs.voiceSpeed,
                 uiState = uiState,
+                voiceOutputManager = app.voiceOutputManager,
                 onLoad = { cat, q -> schemesVm.loadSchemes(cat, q) },
+                onAskAboutScheme = { schemeName ->
+                    voiceVm.sendQuestion(
+                        "Tell me about $schemeName eligibility and how to apply.",
+                        prefs.preferredLanguage,
+                        "text"
+                    )
+                    navController.navigate(Screen.VoiceAssistant.route)
+                },
                 onBack = { navController.popBackStack() }
             )
         }
@@ -312,6 +340,7 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                     mainVm.updateFarmProfile(name, dist, state, crop, soil, irr)
                 },
                 onSaveVoiceSettings = { autoSpeak, speed -> mainVm.updateVoiceSettings(autoSpeak, speed) },
+                onSelectThemeMode = { mode -> mainVm.updateThemeMode(mode) },
                 onToggleNotifications = { mainVm.updateNotificationsEnabled(it) },
                 onSaveBackendUrl = { url -> mainVm.updateBackendUrl(url) },
                 onRegisterOrLogin = { phone, pin, name ->
