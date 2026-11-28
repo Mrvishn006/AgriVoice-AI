@@ -54,6 +54,13 @@ class Settings(BaseSettings):
     # Mandi / Agmarknet Config
     DATA_GOV_API_KEY: str = ""
     DATA_GOV_MANDI_RESOURCE_ID: str = "9ef84268-d588-465a-a308-a864a43d0070"
+    DATA_GOV_VARIETY_RESOURCE_ID: str = "35985678-0d79-46b4-9ed6-6f13308a1d24"
+    # Official Open Government Data (OGD) India portal public evaluation key (catalog docs)
+    DATA_GOV_PUBLIC_DOC_KEY: str = "579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b"
+    DATA_GOV_USE_PUBLIC_FALLBACK: bool = True
+    CEDA_API_KEY: str = ""
+    MANDI_CACHE_TTL_MINUTES: int = 180
+    ENABLE_MANDI_BACKGROUND_SYNC: bool = False
 
     # File Uploads & Privacy Retention
     UPLOAD_DIR: str = "./uploads"

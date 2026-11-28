@@ -33,3 +33,18 @@ def run_schema_migrations(engine: Engine) -> None:
             col_type = "DATETIME NULL"
             conn.execute(text(f"ALTER TABLE users ADD COLUMN email_verified_at {col_type}"))
             logger.info("Applied migration: added users.email_verified_at")
+
+        if inspector.has_table("market_price_records"):
+            m_cols = {col["name"] for col in inspector.get_columns("market_price_records")}
+            if "grade" not in m_cols:
+                conn.execute(text("ALTER TABLE market_price_records ADD COLUMN grade VARCHAR(60) NULL"))
+            if "price_per_kg_inr" not in m_cols:
+                conn.execute(text("ALTER TABLE market_price_records ADD COLUMN price_per_kg_inr DECIMAL(10, 2) NULL"))
+            if "source_status" not in m_cols:
+                conn.execute(text("ALTER TABLE market_price_records ADD COLUMN source_status VARCHAR(32) NOT NULL DEFAULT 'DEMO'"))
+            if "record_hash" not in m_cols:
+                conn.execute(text("ALTER TABLE market_price_records ADD COLUMN record_hash VARCHAR(64) NULL"))
+                if dialect == "mysql":
+                    conn.execute(text("CREATE INDEX idx_mandi_hash ON market_price_records (record_hash)"))
+                else:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS idx_mandi_hash ON market_price_records (record_hash)"))

@@ -6,6 +6,7 @@
 +-------------------------------------------------------------+
 |                 Android App (Kotlin + Compose)              |
 |  - 13 Material 3 Screens (te / hi / en UI + 20 ext. langs)  |
+|  - Offline Crop Doctor (`onnxruntime-android` + MobileNetV3) |
 |  - VoiceInputManager (Android SpeechRecognizer + errors)    |
 |  - VoiceOutputManager (Android TextToSpeech)                |
 |  - MVVM ViewModels + Room Offline Cache + DataStore Prefs   |
@@ -17,9 +18,9 @@
 |                Python FastAPI Backend (/api/v1)             |
 |  - Auth & Security (PBKDF2-SHA256 + JWT)                    |
 |  - AssistantService (Multi-turn Q&A + Follow-up Triage)     |
-|  - CropDoctorService (Pillow validation + Safe Vision)      |
+|  - CropDoctorService (Pillow + MobileNetV3 ONNX + ICAR Reg) |
 |  - WeatherProvider (Open-Meteo Live + DB Cache Fallback)    |
-|  - MandiProvider (data.gov.in Live + Demo Reference Flag)   |
+|  - MandiService (Multi-Adapter OGD/CSV/CEDA/eNAM + DB Cache)|
 |  - IrrigationService (Weather + Soil + Stage Reasoning)     |
 |  - KnowledgeService & SchemeService                         |
 +------------------------------+------------------------------+
@@ -34,7 +35,7 @@
 ```
 
 ## Key Safety & Honesty Guarantees
-1. **No Fake Diagnoses or Pesticide Dosages**: Crop Doctor & Voice Assistant ask clarifying follow-up questions (e.g., leaf position, crop age, waterlogging, pests) and escalate low-confidence cases to a local KVK / agriculture officer.
-2. **No Fabricated Live Prices**: Mandi Intelligence clearly flags demonstration data when `DATA_GOV_API_KEY` is absent.
+1. **No Fake Diagnoses or Pesticide Dosages**: Crop Doctor runs a calibrated 35-class MobileNetV3-Small ONNX model with low-confidence/OOD rejection (`Unable to identify the disease reliably...`), unsupported-crop advisory guardrails, and escalation to a local KVK / agriculture officer.
+2. **No Fabricated Live Prices**: Mandi Intelligence uses official public `data.gov.in` AGMARKNET data without mandatory paid keys, and explicitly labels every response (`LIVE OFFICIAL DATA`, `PUBLIC DATA`, `HISTORICAL`, `CACHED`, or `DEMO`).
 3. **Zero Secrets in APK**: All AI and government API keys stay on the backend via `.env`.
 4. **Offline Resilience**: Room caches conversations, weather forecasts, mandi lookups, farming knowledge, and schemes locally.

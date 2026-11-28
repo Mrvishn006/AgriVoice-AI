@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .venv/
+.venv_ml/
 venv/
 env/
 
@@ -34,6 +35,8 @@ deploy/certs/
 *.sqlite3
 *.log
 backend/uploads/
+backend/ml/datasets/
+backend/ml/models/*.pt
 backend/tests/_tmp_test_data/
 
 # Android / Gradle / IDE Build Artifacts

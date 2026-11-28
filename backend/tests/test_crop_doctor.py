@@ -112,3 +112,92 @@ def test_crop_doctor_privacy_retention_delete_and_live_vision_failover(client, a
         row = db.query(CropAnalysisRecord).filter(CropAnalysisRecord.id == live["analysis_id"]).first()
         if row and row.image_path and Path(row.image_path).exists():
             Path(row.image_path).unlink(missing_ok=True)
+
+
+def test_crop_doctor_registry_model_info_health_and_unsupported_crop(client, auth_headers):
+    r_crops = client.get("/api/v1/crop-doctor/crops", headers=auth_headers)
+    assert r_crops.status_code == 200
+    crop_names = {c["crop"] for c in r_crops.json()}
+    assert {"Tomato", "Chilli", "Paddy (Rice)", "Maize (Corn)", "Cotton", "Wheat"}.issubset(crop_names)
+
+    r_dis = client.get("/api/v1/crop-doctor/diseases", headers=auth_headers, params={"crop": "Chilli"})
+    assert r_dis.status_code == 200
+    assert len(r_dis.json()) >= 4
+
+    r_det = client.get("/api/v1/crop-doctor/diseases/rice_bacterial_leaf_blight", headers=auth_headers)
+    assert r_det.status_code == 200
+    assert r_det.json()["crop"] == "Paddy (Rice)"
+    assert r_det.json()["model_supported"] is True
+
+    r_404 = client.get("/api/v1/crop-doctor/diseases/non_existent_disease_id", headers=auth_headers)
+    assert r_404.status_code == 404
+
+    r_info = client.get("/api/v1/crop-doctor/model-info", headers=auth_headers)
+    assert r_info.status_code == 200
+    assert "architecture" in r_info.json()
+
+    r_health = client.get("/api/v1/crop-doctor/health", headers=auth_headers)
+    assert r_health.status_code == 200
+    assert r_health.json()["registry_diseases_count"] >= 20
+
+    # Unsupported crop detection must NOT invent a false disease prediction
+    r_unsup = client.post(
+        "/api/v1/crop-doctor/analyze",
+        headers=auth_headers,
+        files={"image": ("banana.jpg", _make_sample_jpeg(), "image/jpeg")},
+        data={"crop_type": "Banana", "language_code": "en", "retain_image": "false"},
+    )
+    assert r_unsup.status_code == 200
+    u_body = r_unsup.json()
+    assert u_body["is_uncertain"] is True
+    assert u_body["confidence_level"] == "low"
+    assert u_body["recommend_expert"] is True
+
+
+def test_crop_doctor_local_onnx_inference_and_ood_rejection(client, auth_headers):
+    import json
+    from pathlib import Path
+
+    r_info = client.get("/api/v1/crop-doctor/model-info", headers=auth_headers)
+    assert r_info.status_code == 200
+    info = r_info.json()
+    assert info["model_available"] is True
+    assert info["num_classes"] == 35
+    assert info["architecture"].startswith("MobileNetV3")
+
+    # Dark / blank OOD image must trigger safe low-confidence rejection
+    blank_buf = io.BytesIO()
+    Image.new("RGB", (224, 224), color=(15, 15, 15)).save(blank_buf, format="JPEG")
+    r_ood = client.post(
+        "/api/v1/crop-doctor/analyze",
+        headers=auth_headers,
+        files={"image": ("dark_blank.jpg", blank_buf.getvalue(), "image/jpeg")},
+        data={"crop_type": "Chilli", "language_code": "en", "retain_image": "false"},
+    )
+    assert r_ood.status_code == 200, r_ood.text
+    ood = r_ood.json()
+    assert ood["is_uncertain"] is True
+    assert ood["confidence_level"] == "low"
+    assert "Unable to identify the disease reliably" in (ood.get("uncertainty_reason") or "")
+
+    # If the local test dataset split is present, run a real held-out Chilli test image end-to-end
+    splits_path = Path(__file__).resolve().parents[1] / "ml" / "datasets" / "processed_splits.json"
+    if splits_path.exists():
+        splits = json.loads(splits_path.read_text(encoding="utf-8"))
+        chilli_samples = [s for s in splits.get("test", []) if s.get("dataset") == "chilli_leaf" and Path(s["path"]).exists()]
+        if chilli_samples:
+            sample_bytes = Path(chilli_samples[0]["path"]).read_bytes()
+            r_real = client.post(
+                "/api/v1/crop-doctor/analyze",
+                headers=auth_headers,
+                files={"image": ("chilli_test.jpg", sample_bytes, "image/jpeg")},
+                data={"crop_type": "Chilli", "language_code": "te", "retain_image": "false"},
+            )
+            assert r_real.status_code == 200, r_real.text
+            real_body = r_real.json()
+            assert real_body["provider_used"] == "local_onnx_mobilenetv3"
+            assert real_body["crop_type"] == "Chilli"
+            assert len(real_body["possible_causes"]) >= 1
+            assert len(real_body["top_candidates"]) >= 1
+
+

@@ -70,6 +70,8 @@ fun MandiPricesScreen(
     voiceInputManager: VoiceInputManager,
     voiceOutputManager: VoiceOutputManager,
     onSearch: (commodity: String?, state: String?, market: String?) -> Unit,
+    onCompare: (commodity: String, state: String?) -> Unit = { _, _ -> },
+    onRefreshLive: (commodity: String?, state: String?, market: String?) -> Unit = { c, s, m -> onSearch(c, s, m) },
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -174,12 +176,31 @@ fun MandiPricesScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = { onSearch(commodity.ifBlank { null }, selectedState.ifBlank { null }, market.ifBlank { null }) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { onSearch(commodity.ifBlank { null }, selectedState.ifBlank { null }, market.ifBlank { null }) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = AgriGreenPrimary)
+                    ) {
+                        Text("Check Prices")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val cropToCompare = commodity.ifBlank { uiState.data?.items?.firstOrNull()?.commodity.orEmpty() }
+                            onCompare(cropToCompare, selectedState.ifBlank { null })
+                        },
+                        enabled = !uiState.isComparing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (uiState.isComparing) "Comparing..." else "Compare Mandis")
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = { onRefreshLive(commodity.ifBlank { null }, selectedState.ifBlank { null }, market.ifBlank { null }) },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Check Mandi Prices")
+                    Text("Refresh Live Official Feed")
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -251,15 +272,32 @@ fun MandiPricesScreen(
                 }
             }
 
+            uiState.comparison?.let { cmp ->
+                item {
+                    AgriSectionCard {
+                        Text(
+                            "Mandi Comparison: ${cmp.commodity}${cmp.state?.let { " ($it)" } ?: ""}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Highest: ${cmp.highestModalMarket ?: "N/A"} (₹${cmp.highestModalPriceInr?.toInt() ?: 0}/qtl) • Spread: ₹${cmp.priceSpreadInr.toInt()}/qtl",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text("${cmp.status} • ${cmp.dataSource}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
             uiState.data?.let { data ->
                 item {
                     StatusBanner(
-                        text = if (data.isDemo) "${strings.demoPriceBanner}\n${data.notice}" else data.notice,
+                        text = if (data.isDemo) "${strings.demoPriceBanner}\n${data.notice}" else "${data.status}: ${data.notice}",
                         isWarning = data.isDemo || !data.isLive
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Source: ${data.dataSource} • Updated: ${data.lastUpdated.take(19)}",
+                        text = "Status: ${data.status} • Source: ${data.dataSource} • Updated: ${data.lastUpdated.take(19)}",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -272,6 +310,7 @@ fun MandiPricesScreen(
                     }
                 } else {
                     items(data.items) { item ->
+                        val perKg = item.pricePerKgInr ?: (item.modalPriceInr / 100.0)
                         AgriSectionCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -279,13 +318,13 @@ fun MandiPricesScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${item.commodity}${item.variety?.let { " ($it)" } ?: ""}",
+                                        text = "${item.commodity}${item.variety?.let { " ($it)" } ?: ""}${item.grade?.let { " • $it" } ?: ""}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text("${item.marketName}, ${item.district}, ${item.state}")
                                     Text(
-                                        text = if (item.isDemo) "Demo Reference • Date: ${item.priceDate}" else "Live • Date: ${item.priceDate}",
+                                        text = "${item.sourceStatus} • Date: ${item.priceDate}",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -294,7 +333,12 @@ fun MandiPricesScreen(
                                         text = "₹${item.modalPriceInr.toInt()}/${item.unit}",
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = AgriGreenPrimary
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "₹${"%.2f".format(perKg)}/kg",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
                                         text = "Min ₹${item.minPriceInr.toInt()} - Max ₹${item.maxPriceInr.toInt()}",

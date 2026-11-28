@@ -194,4 +194,65 @@ class ComprehensiveFeatureTests {
             tmp.delete()
         }
     }
+
+    @Test
+    fun teluguMandiVoiceQueryAndOfflineCropDoctorFlow() = runTest {
+        val parsed = parseMandiVoiceQuery("Warangal lo patti dhara entha?")
+        assertEquals("Cotton", parsed.commodity)
+        assertEquals("Warangal", parsed.market)
+        assertEquals("Telangana", parsed.state)
+
+        val fakeCrop = object : CropDoctorGateway {
+            override suspend fun analyzeImage(
+                imageFile: File,
+                cropType: String?,
+                cropAgeDays: Int?,
+                symptoms: String?,
+                affectedArea: String?,
+                languageCode: String
+            ): DataOutcome<CropDoctorResponseDto> = DataOutcome.Failure("Offline")
+
+            override suspend fun analyzeOffline(
+                imageFile: File,
+                cropType: String?,
+                cropAgeDays: Int?,
+                symptoms: String?,
+                languageCode: String
+            ): DataOutcome<CropDoctorResponseDto> = DataOutcome.Success(
+                CropDoctorResponseDto(
+                    analysisId = -1L,
+                    cropType = "Chilli",
+                    cropAgeDays = 30,
+                    possibleCauses = listOf(PossibleCauseDto("Chilli — Cercospora Leaf Spot", "Calibrated 81%", "Frogeye spots")),
+                    confidenceLevel = "high",
+                    confidenceScore = 0.81f,
+                    isUncertain = false,
+                    followUpQuestions = listOf("Are lesions spreading after rain?"),
+                    safeNextSteps = listOf("Remove bad lower leaves and consult KVK."),
+                    preventionGuidance = listOf("Maintain spacing."),
+                    recommendExpert = true,
+                    disclaimer = "Preliminary offline AI triage only",
+                    providerUsed = "android_offline_onnx_mobilenetv3",
+                    isLiveAi = false,
+                    createdAt = "2026-11-27T12:00:00Z"
+                )
+            )
+
+            override suspend fun getHistory(): DataOutcome<List<CropDoctorResponseDto>> = DataOutcome.Success(emptyList())
+        }
+
+        val vm = CropDoctorViewModel(fakeCrop)
+        val tmp = File.createTempFile("chilli_leaf", ".jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        try {
+            vm.analyzeCropPhoto(tmp, "Chilli", "30", "Spots", "Patch", "te", offlineOnly = true)
+            advanceUntilIdle()
+            val res = vm.uiState.value.result
+            assertNotNull(res)
+            assertEquals("android_offline_onnx_mobilenetv3", res?.providerUsed)
+            assertEquals("Chilli", res?.cropType)
+            assertFalse(res?.isUncertain == true)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

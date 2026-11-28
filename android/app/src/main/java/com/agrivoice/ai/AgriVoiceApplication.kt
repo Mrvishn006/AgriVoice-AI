@@ -21,6 +21,7 @@ import com.agrivoice.ai.data.repository.WeatherRepository
 import com.agrivoice.ai.data.sync.SyncWorker
 import com.agrivoice.ai.diagnostics.CrashMonitor
 import com.agrivoice.ai.location.DeviceLocationManager
+import com.agrivoice.ai.ml.OfflineCropDoctorClassifier
 import com.agrivoice.ai.voice.VoiceInputManager
 import com.agrivoice.ai.voice.VoiceOutputManager
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,8 @@ class AgriVoiceApplication : Application() {
     lateinit var connectivityObserver: ConnectivityObserver
         private set
     lateinit var deviceLocationManager: DeviceLocationManager
+        private set
+    lateinit var offlineCropDoctorClassifier: OfflineCropDoctorClassifier
         private set
     lateinit var apiClientProvider: ApiClientProvider
         private set
@@ -78,12 +81,13 @@ class AgriVoiceApplication : Application() {
         database = AgriDatabase.getInstance(this)
         connectivityObserver = ConnectivityObserver(this)
         deviceLocationManager = DeviceLocationManager(this)
+        offlineCropDoctorClassifier = OfflineCropDoctorClassifier(this)
         apiClientProvider = ApiClientProvider(prefsStore)
         authRepository = AuthRepository(apiClientProvider, prefsStore, database, connectivityObserver = connectivityObserver)
         emailRepository = EmailRepository(apiClientProvider, prefsStore, authRepository)
         diagnosticsRepository = DiagnosticsRepository(apiClientProvider, prefsStore, connectivityObserver)
         voiceAssistantRepository = VoiceAssistantRepository(apiClientProvider, database, authRepository, connectivityObserver = connectivityObserver, prefsStore = prefsStore)
-        cropDoctorRepository = CropDoctorRepository(apiClientProvider, authRepository, connectivityObserver = connectivityObserver, prefsStore = prefsStore)
+        cropDoctorRepository = CropDoctorRepository(apiClientProvider, authRepository, connectivityObserver = connectivityObserver, prefsStore = prefsStore, offlineClassifier = offlineCropDoctorClassifier)
         weatherRepository = WeatherRepository(apiClientProvider, database, authRepository, connectivityObserver = connectivityObserver, prefsStore = prefsStore)
         mandiRepository = MandiRepository(apiClientProvider, database, authRepository, connectivityObserver = connectivityObserver, prefsStore = prefsStore)
         cropRepository = CropRepository(apiClientProvider, database, authRepository)

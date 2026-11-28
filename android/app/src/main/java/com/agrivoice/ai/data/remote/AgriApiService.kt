@@ -106,8 +106,16 @@ interface AgriApiService {
     suspend fun getMandiPrices(
         @Query("commodity") commodity: String? = null,
         @Query("state") state: String? = null,
-        @Query("market") market: String? = null
+        @Query("market") market: String? = null,
+        @Query("refresh") refresh: Boolean = false
     ): MandiPriceResponseDto
+
+    @GET("api/v1/mandi/compare")
+    suspend fun compareMandiPrices(
+        @Query("commodity") commodity: String,
+        @Query("state") state: String? = null,
+        @Query("limit") limit: Int = 10
+    ): MandiCompareResponseDto
 
     @POST("api/v1/irrigation/advise")
     suspend fun adviseIrrigation(@Body request: IrrigationAdviceRequestDto): IrrigationAdviceResponseDto

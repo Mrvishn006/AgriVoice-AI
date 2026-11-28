@@ -26,6 +26,7 @@ import com.agrivoice.ai.data.remote.IrrigationAdviceResponseDto
 import com.agrivoice.ai.data.remote.KnowledgeArticleDto
 import com.agrivoice.ai.data.remote.LanguageInfoDto
 import com.agrivoice.ai.data.remote.LoginRequestDto
+import com.agrivoice.ai.data.remote.MandiCompareResponseDto
 import com.agrivoice.ai.data.remote.MandiPriceResponseDto
 import com.agrivoice.ai.data.remote.NetworkErrorClassifier
 import com.agrivoice.ai.data.remote.ProfileUpdateRequestDto
@@ -517,13 +518,21 @@ interface CropDoctorGateway {
 
     suspend fun getHistory(): DataOutcome<List<CropDoctorResponseDto>>
     suspend fun deleteRecord(analysisId: Long): DataOutcome<Boolean> = DataOutcome.Success(true)
+    suspend fun analyzeOffline(
+        imageFile: File,
+        cropType: String?,
+        cropAgeDays: Int?,
+        symptoms: String?,
+        languageCode: String
+    ): DataOutcome<CropDoctorResponseDto> = analyzeImage(imageFile, cropType, cropAgeDays, symptoms, null, languageCode)
 }
 
 class CropDoctorRepository(
     private val apiProvider: ApiClientProvider,
     private val authGateway: AuthGateway,
     private val connectivityObserver: ConnectivityObserver? = null,
-    private val prefsStore: UserPreferencesStore? = null
+    private val prefsStore: UserPreferencesStore? = null,
+    private val offlineClassifier: com.agrivoice.ai.ml.OfflineCropDoctorGateway? = null
 ) : CropDoctorGateway {
 
     override suspend fun analyzeImage(
@@ -539,7 +548,7 @@ class CropDoctorRepository(
         }
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure(
+                throw IllegalStateException(
                     authGateway.lastAuthFailure
                         ?: classifyThrowable(null, connectivityObserver, prefsStore)
                 )
@@ -557,8 +566,40 @@ class CropDoctorRepository(
             )
             DataOutcome.Success(resp)
         } catch (e: Exception) {
+            val offline = offlineClassifier
+            if (offline != null) {
+                return DataOutcome.Success(
+                    offline.classifyOffline(
+                        imageFile = imageFile,
+                        cropType = cropType,
+                        cropAgeDays = cropAgeDays,
+                        symptoms = symptoms,
+                        languageCode = languageCode
+                    ),
+                    fromCache = true,
+                    cacheNotice = "Server unreachable — analyzed offline using on-device MobileNetV3 ONNX model."
+                )
+            }
             DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
+    }
+
+    override suspend fun analyzeOffline(
+        imageFile: File,
+        cropType: String?,
+        cropAgeDays: Int?,
+        symptoms: String?,
+        languageCode: String
+    ): DataOutcome<CropDoctorResponseDto> {
+        if (!imageFile.exists() || imageFile.length() == 0L) {
+            return DataOutcome.Failure("Selected crop image file is empty or missing.")
+        }
+        val offline = offlineClassifier
+            ?: return DataOutcome.Failure("Offline on-device model unavailable.")
+        return DataOutcome.Success(
+            offline.classifyOffline(imageFile, cropType, cropAgeDays, symptoms, languageCode),
+            fromCache = true
+        )
     }
 
     override suspend fun getHistory(): DataOutcome<List<CropDoctorResponseDto>> {
@@ -658,6 +699,15 @@ class WeatherRepository(
 
 interface MandiGateway {
     suspend fun fetchPrices(commodity: String?, state: String?, market: String?): DataOutcome<MandiPriceResponseDto>
+    suspend fun fetchPricesWithRefresh(
+        commodity: String?,
+        state: String?,
+        market: String?,
+        refresh: Boolean
+    ): DataOutcome<MandiPriceResponseDto> = fetchPrices(commodity, state, market)
+
+    suspend fun compareMarkets(commodity: String, state: String? = null): DataOutcome<MandiCompareResponseDto> =
+        DataOutcome.Failure("Comparison unavailable")
 }
 
 class MandiRepository(
@@ -673,6 +723,13 @@ class MandiRepository(
         commodity: String?,
         state: String?,
         market: String?
+    ): DataOutcome<MandiPriceResponseDto> = fetchPricesWithRefresh(commodity, state, market, refresh = false)
+
+    override suspend fun fetchPricesWithRefresh(
+        commodity: String?,
+        state: String?,
+        market: String?,
+        refresh: Boolean
     ): DataOutcome<MandiPriceResponseDto> {
         val key = "${commodity.orEmpty()}|${state.orEmpty()}|${market.orEmpty()}"
         return try {
@@ -683,7 +740,8 @@ class MandiRepository(
                 apiProvider.service().getMandiPrices(
                     commodity = commodity?.takeIf { it.isNotBlank() },
                     state = state?.takeIf { it.isNotBlank() },
-                    market = market?.takeIf { it.isNotBlank() }
+                    market = market?.takeIf { it.isNotBlank() },
+                    refresh = refresh
                 )
             }
             val nowMs = System.currentTimeMillis()
@@ -700,6 +758,23 @@ class MandiRepository(
             } else {
                 DataOutcome.Failure(reason)
             }
+        }
+    }
+
+    override suspend fun compareMarkets(
+        commodity: String,
+        state: String?
+    ): DataOutcome<MandiCompareResponseDto> {
+        return try {
+            if (!authGateway.ensureAuthenticated()) {
+                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
+            }
+            val res = withExponentialBackoff {
+                apiProvider.service().compareMandiPrices(commodity = commodity, state = state?.takeIf { it.isNotBlank() })
+            }
+            DataOutcome.Success(res)
+        } catch (e: Exception) {
+            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
         }
     }
 }

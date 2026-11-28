@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.db.models import CropAnalysisRecord, User
 from app.providers.ai_provider import ConfigurableAIProvider, VisionAnalysisResult
 from app.providers.languages import get_language_spec
+from ml.inference.disease_engine import get_crop_doctor_engine, get_disease_registry
 
 
 DISCLAIMER_BY_LANG = {
@@ -252,15 +253,73 @@ class CropDoctorService:
             stored_path = str(save_path)
 
         lang_spec = get_language_spec(language_code)
-        vision_res = await self.ai_provider.analyze_crop_image(
-            image_bytes=clean_bytes,
-            mime_type=mime_type,
+        local_res = get_crop_doctor_engine().predict(
+            clean_bytes,
             crop_type=crop_type,
-            crop_age_days=crop_age_days,
-            symptoms=symptoms,
-            affected_area=affected_area,
-            language_code=lang_spec.code,
+            quality_meta=quality_meta,
         )
+
+        vision_res: Optional[VisionAnalysisResult] = None
+        top_candidates_payload = [
+            {
+                "class_id": c.class_id,
+                "crop": c.crop,
+                "disease_name": c.disease_name,
+                "confidence": c.confidence,
+                "registry_id": c.registry_id,
+            }
+            for c in local_res.top_candidates
+        ]
+
+        if local_res.model_available and not local_res.is_uncertain and local_res.matched_registry_entry:
+            entry = local_res.matched_registry_entry
+            top1 = local_res.top_candidates[0]
+            causes = [
+                {
+                    "name": f"{entry['crop']} — {entry['disease_name']}",
+                    "likelihood": f"Calibrated confidence {int(top1.confidence * 100)}% (Offline Open-Source Model)",
+                    "reasoning": f"{entry['visual_symptoms']} Scientific: {entry.get('scientific_name') or 'N/A'}. Reference: {', '.join(entry.get('references', [])[:2])}.",
+                }
+            ]
+            for alt in local_res.top_candidates[1:]:
+                causes.append(
+                    {
+                        "name": f"{alt.crop} — {alt.disease_name}",
+                        "likelihood": f"Secondary candidate ({int(alt.confidence * 100)}%)",
+                        "reasoning": "Included among top-3 calibrated predictions for differential verification.",
+                    }
+                )
+            vision_res = VisionAnalysisResult(
+                possible_causes=causes,
+                confidence_level=local_res.confidence_level,
+                confidence_score=local_res.confidence_score,
+                follow_up_questions=[
+                    "Are symptoms mainly on older lower leaves or young upper shoots?",
+                    "Have you observed insects underneath leaves or recent rain/waterlogging?",
+                    "How much of the field shows similar leaf patterns?",
+                ],
+                safe_next_steps=[
+                    entry["safe_management_guidance"],
+                    f"Visual signs to confirm: {entry['common_symptoms']}",
+                ],
+                prevention_guidance=list(entry.get("preventive_measures", [])),
+                recommend_expert=(not local_res.is_healthy) or local_res.confidence_level != "high",
+                provider_used="local_onnx_mobilenetv3",
+                is_live_ai=False,
+                identified_crop=local_res.identified_crop,
+            )
+
+        if vision_res is None:
+            vision_res = await self.ai_provider.analyze_crop_image(
+                image_bytes=clean_bytes,
+                mime_type=mime_type,
+                crop_type=crop_type,
+                crop_age_days=crop_age_days,
+                symptoms=symptoms,
+                affected_area=affected_area,
+                language_code=lang_spec.code,
+            )
+
         if vision_res is None:
             vision_res = _safe_triage_fallback(
                 crop_type=crop_type,
@@ -269,6 +328,30 @@ class CropDoctorService:
                 affected_area=affected_area,
                 language_code=lang_spec.code,
             )
+            if local_res.unsupported_crop and crop_type:
+                advisory_matches = get_disease_registry().list_all(crop=crop_type.strip())
+                if advisory_matches:
+                    m = advisory_matches[0]
+                    vision_res.possible_causes.insert(
+                        0,
+                        {
+                            "name": f"{m['crop']} — {m['disease_name']} (ICAR Advisory Reference)",
+                            "likelihood": "Advisory guidance only (crop outside visual ML weights)",
+                            "reasoning": m["common_symptoms"],
+                        },
+                    )
+                    vision_res.safe_next_steps.insert(0, m["safe_management_guidance"])
+            elif local_res.model_available and local_res.uncertainty_reason:
+                vision_res.safe_next_steps.insert(0, local_res.uncertainty_reason)
+                if local_res.top_candidates:
+                    top_hint = ", ".join(f"{c.crop} {c.disease_name} ({int(c.confidence * 100)}%)" for c in local_res.top_candidates)
+                    vision_res.possible_causes.append(
+                        {
+                            "name": "Low-confidence visual candidates (unconfirmed)",
+                            "likelihood": "Rejected below certainty threshold",
+                            "reasoning": f"Tentative candidates ({top_hint}) did not pass calibration/quality checks.",
+                        }
+                    )
 
         effective_crop_type = (crop_type.strip() if crop_type else None) or vision_res.identified_crop
         next_steps = list(vision_res.safe_next_steps)
@@ -299,13 +382,28 @@ class CropDoctorService:
         db.commit()
         db.refresh(record)
 
+        is_uncertain_final = bool(
+            (not vision_res.is_live_ai and (local_res.is_uncertain or local_res.unsupported_crop or not local_res.model_available))
+            or vision_res.confidence_level == "low"
+        )
+        uncertainty_reason_final = (
+            local_res.uncertainty_reason
+            if (not vision_res.is_live_ai and (local_res.is_uncertain or local_res.unsupported_crop))
+            else None
+        )
+
         return {
             "analysis_id": record.id,
             "crop_type": record.crop_type,
             "crop_age_days": record.crop_age_days,
             "possible_causes": record.possible_causes,
+            "top_candidates": top_candidates_payload,
             "confidence_level": record.confidence_level,
             "confidence_score": record.confidence_score,
+            "is_uncertain": is_uncertain_final,
+            "is_healthy": local_res.is_healthy if vision_res.provider_used == "local_onnx_mobilenetv3" else False,
+            "unsupported_crop": local_res.unsupported_crop if not vision_res.is_live_ai else False,
+            "uncertainty_reason": uncertainty_reason_final,
             "follow_up_questions": record.follow_up_questions or [],
             "safe_next_steps": record.safe_next_steps,
             "prevention_guidance": record.prevention_guidance,

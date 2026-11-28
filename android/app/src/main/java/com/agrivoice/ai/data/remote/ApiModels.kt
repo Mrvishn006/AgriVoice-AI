@@ -130,13 +130,26 @@ data class PossibleCauseDto(
     @SerializedName("reasoning") val reasoning: String
 )
 
+data class CropDoctorCandidateDto(
+    @SerializedName("class_id") val classId: String,
+    @SerializedName("crop") val crop: String,
+    @SerializedName("disease_name") val diseaseName: String,
+    @SerializedName("confidence") val confidence: Float,
+    @SerializedName("registry_id") val registryId: String? = null
+)
+
 data class CropDoctorResponseDto(
     @SerializedName("analysis_id") val analysisId: Long,
     @SerializedName("crop_type") val cropType: String?,
     @SerializedName("crop_age_days") val cropAgeDays: Int?,
     @SerializedName("possible_causes") val possibleCauses: List<PossibleCauseDto>,
+    @SerializedName("top_candidates") val topCandidates: List<CropDoctorCandidateDto> = emptyList(),
     @SerializedName("confidence_level") val confidenceLevel: String,
     @SerializedName("confidence_score") val confidenceScore: Float,
+    @SerializedName("is_uncertain") val isUncertain: Boolean = false,
+    @SerializedName("is_healthy") val isHealthy: Boolean = false,
+    @SerializedName("unsupported_crop") val unsupportedCrop: Boolean = false,
+    @SerializedName("uncertainty_reason") val uncertaintyReason: String? = null,
     @SerializedName("follow_up_questions") val followUpQuestions: List<String>,
     @SerializedName("safe_next_steps") val safeNextSteps: List<String>,
     @SerializedName("prevention_guidance") val preventionGuidance: List<String>,
@@ -232,15 +245,18 @@ data class WeatherResponseDto(
 data class MandiPriceItemDto(
     @SerializedName("commodity") val commodity: String,
     @SerializedName("variety") val variety: String?,
+    @SerializedName("grade") val grade: String? = null,
     @SerializedName("market_name") val marketName: String,
     @SerializedName("district") val district: String,
     @SerializedName("state") val state: String,
     @SerializedName("min_price_inr") val minPriceInr: Double,
     @SerializedName("max_price_inr") val maxPriceInr: Double,
     @SerializedName("modal_price_inr") val modalPriceInr: Double,
+    @SerializedName("price_per_kg_inr") val pricePerKgInr: Double? = null,
     @SerializedName("unit") val unit: String,
     @SerializedName("price_date") val priceDate: String,
     @SerializedName("data_source") val dataSource: String,
+    @SerializedName("source_status") val sourceStatus: String = "DEMO",
     @SerializedName("is_live") val isLive: Boolean,
     @SerializedName("is_demo") val isDemo: Boolean
 )
@@ -249,8 +265,26 @@ data class MandiPriceResponseDto(
     @SerializedName("items") val items: List<MandiPriceItemDto>,
     @SerializedName("is_live") val isLive: Boolean,
     @SerializedName("is_demo") val isDemo: Boolean,
+    @SerializedName("status") val status: String = "DEMO",
     @SerializedName("data_source") val dataSource: String,
     @SerializedName("notice") val notice: String,
+    @SerializedName("last_updated") val lastUpdated: String,
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("page") val page: Int = 1,
+    @SerializedName("page_size") val pageSize: Int = 25
+)
+
+data class MandiCompareResponseDto(
+    @SerializedName("commodity") val commodity: String,
+    @SerializedName("state") val state: String? = null,
+    @SerializedName("status") val status: String,
+    @SerializedName("data_source") val dataSource: String,
+    @SerializedName("notice") val notice: String,
+    @SerializedName("highest_modal_market") val highestModalMarket: String? = null,
+    @SerializedName("highest_modal_price_inr") val highestModalPriceInr: Double? = null,
+    @SerializedName("lowest_modal_price_inr") val lowestModalPriceInr: Double? = null,
+    @SerializedName("price_spread_inr") val priceSpreadInr: Double = 0.0,
+    @SerializedName("markets") val markets: List<MandiPriceItemDto> = emptyList(),
     @SerializedName("last_updated") val lastUpdated: String
 )
 

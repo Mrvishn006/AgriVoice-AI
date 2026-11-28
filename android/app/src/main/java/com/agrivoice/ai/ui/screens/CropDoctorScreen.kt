@@ -130,7 +130,8 @@ fun CropDoctorScreen(
         cropType: String?,
         cropAgeDays: String?,
         symptoms: String?,
-        affectedArea: String?
+        affectedArea: String?,
+        offlineOnly: Boolean
     ) -> Unit,
     onAskConsultation: (question: String) -> Unit,
     onConsumeConsultSpeech: () -> Unit,
@@ -306,11 +307,24 @@ fun CropDoctorScreen(
 
             AgriSectionCard {
                 Text(
-                    "Crop Details (Helps Improve Triage)",
+                    "Crop Details (Select Crop if Uncertain)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Auto", "Tomato", "Potato", "Maize (Corn)", "Chilli", "Paddy (Rice)", "Cotton", "Wheat", "Groundnut").forEach { chip ->
+                        val selected = (chip == "Auto" && cropType.isBlank()) || cropType.equals(chip, ignoreCase = true)
+                        androidx.compose.material3.FilterChip(
+                            selected = selected,
+                            onClick = { cropType = if (chip == "Auto") "" else chip },
+                            label = { Text(chip) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = cropType,
                     onValueChange = { cropType = it },
@@ -345,7 +359,7 @@ fun CropDoctorScreen(
                 Button(
                     onClick = {
                         selectedFile?.let { file ->
-                            onAnalyze(file, cropType, cropAge, symptoms, affectedArea)
+                            onAnalyze(file, cropType, cropAge, symptoms, affectedArea, false)
                         }
                     },
                     enabled = selectedFile != null && !uiState.isAnalyzing,
@@ -360,6 +374,18 @@ fun CropDoctorScreen(
                         Text("Analyze Crop Photo")
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        selectedFile?.let { file ->
+                            onAnalyze(file, cropType, cropAge, symptoms, affectedArea, true)
+                        }
+                    },
+                    enabled = selectedFile != null && !uiState.isAnalyzing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Scan Offline (On-Device ONNX Model)")
+                }
             }
 
             uiState.errorMessage?.let { err ->
@@ -367,14 +393,41 @@ fun CropDoctorScreen(
             }
 
             uiState.result?.let { res ->
+                val modelLabel = when (res.providerUsed) {
+                    "android_offline_onnx_mobilenetv3" -> "Offline On-Device ONNX"
+                    "local_onnx_mobilenetv3" -> "Open-Source ONNX Model"
+                    "android_offline_safe_triage" -> "Offline Safe Triage"
+                    else -> if (res.isLiveAi) "Vision AI" else "Safe Triage Fallback"
+                }
                 AgriSectionCard(
-                    containerColor = if (res.recommendExpert) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
+                    containerColor = if (res.recommendExpert || res.isUncertain) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Text(
-                        text = "Confidence: ${res.confidenceLevel.uppercase()} (${(res.confidenceScore * 100).toInt()}%) • ${if (res.isLiveAi) "Vision AI" else "Safe Triage Fallback"}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Confidence: ${res.confidenceLevel.uppercase()} (${(res.confidenceScore * 100).toInt()}%) • $modelLabel",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                val topCause = res.possibleCauses.firstOrNull()?.name ?: "Preliminary check"
+                                val stepSummary = res.safeNextSteps.firstOrNull().orEmpty()
+                                val speechText = "${res.cropType ?: "Crop"} analysis: $topCause. Confidence ${res.confidenceLevel}. $stepSummary"
+                                voiceOutputManager.speak(speechText, langSpec.bcp47Locale, voiceSpeed)
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Read diagnosis aloud")
+                        }
+                    }
+                    res.uncertaintyReason?.let { reason ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        StatusBanner(text = reason, isWarning = true)
+                    }
                     res.imageQualityNote?.let { qNote ->
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(text = qNote, style = MaterialTheme.typography.bodySmall)
@@ -387,10 +440,20 @@ fun CropDoctorScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                    if (res.topCandidates.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("Top Visual Candidates:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        res.topCandidates.take(3).forEachIndexed { idx, cand ->
+                            Text(
+                                "${idx + 1}. ${cand.crop} — ${cand.diseaseName} (${(cand.confidence * 100).toInt()}%)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                     if (res.recommendExpert) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Expert Recommendation: Confidence is limited. Please consult your nearest Krishi Vigyan Kendra (KVK) or State Agriculture Officer.",
+                            text = "Expert Recommendation: Verify with your nearest Krishi Vigyan Kendra (KVK) or State Agriculture Officer before spraying.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )

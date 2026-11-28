@@ -212,8 +212,8 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                 voiceInputManager = voiceInput,
                 voiceOutputManager = app.voiceOutputManager,
                 onLoadHistory = { cropDoctorVm.loadHistory() },
-                onAnalyze = { file, crop, age, sym, area ->
-                    cropDoctorVm.analyzeCropPhoto(file, crop, age, sym, area, prefs.preferredLanguage)
+                onAnalyze = { file, crop, age, sym, area, offlineOnly ->
+                    cropDoctorVm.analyzeCropPhoto(file, crop, age, sym, area, prefs.preferredLanguage, offlineOnly)
                 },
                 onAskConsultation = { q -> cropDoctorVm.askConsultationQuestion(q, prefs.preferredLanguage) },
                 onConsumeConsultSpeech = { cropDoctorVm.consumeConsultationSpeech() },
@@ -257,6 +257,8 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                 voiceInputManager = voiceInput,
                 voiceOutputManager = app.voiceOutputManager,
                 onSearch = { c, s, m -> mandiVm.loadPrices(c, s, m) },
+                onCompare = { c, s -> mandiVm.compareMarkets(c, s) },
+                onRefreshLive = { c, s, m -> mandiVm.loadPrices(c, s, m, refresh = true) },
                 onBack = { navController.popBackStack() }
             )
         }

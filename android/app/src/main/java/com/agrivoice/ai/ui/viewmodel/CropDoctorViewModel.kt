@@ -54,14 +54,23 @@ class CropDoctorViewModel(
         cropAgeDaysText: String?,
         symptoms: String?,
         affectedArea: String?,
-        languageCode: String
+        languageCode: String,
+        offlineOnly: Boolean = false
     ) {
         if (_uiState.value.isAnalyzing) return
         val ageDays = cropAgeDaysText?.trim()?.toIntOrNull()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isAnalyzing = true, errorMessage = null)
-            when (
-                val res = repository.analyzeImage(
+            val outcome = if (offlineOnly) {
+                repository.analyzeOffline(
+                    imageFile = imageFile,
+                    cropType = cropType,
+                    cropAgeDays = ageDays,
+                    symptoms = symptoms,
+                    languageCode = languageCode
+                )
+            } else {
+                repository.analyzeImage(
                     imageFile = imageFile,
                     cropType = cropType,
                     cropAgeDays = ageDays,
@@ -69,18 +78,19 @@ class CropDoctorViewModel(
                     affectedArea = affectedArea,
                     languageCode = languageCode
                 )
-            ) {
+            }
+            when (outcome) {
                 is DataOutcome.Success -> {
-                    val updatedHistory = listOf(res.data) + _uiState.value.history
+                    val updatedHistory = listOf(outcome.data) + _uiState.value.history
                     _uiState.value = CropDoctorUiState(
-                        result = res.data,
+                        result = outcome.data,
                         history = updatedHistory.take(20)
                     )
                 }
                 is DataOutcome.Failure -> {
                     _uiState.value = _uiState.value.copy(
                         isAnalyzing = false,
-                        errorMessage = res.message
+                        errorMessage = outcome.message
                     )
                 }
             }

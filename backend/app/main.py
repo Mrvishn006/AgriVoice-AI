@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import asyncio
 import logging
 import os
 import time
@@ -26,6 +27,23 @@ logger = logging.getLogger(__name__)
 APP_VERSION = "1.0.0"
 
 
+async def _mandi_background_sync_worker() -> None:
+    from app.services.mandi.cache import get_mandi_service
+
+    svc = get_mandi_service()
+    await asyncio.sleep(5)
+    while True:
+        try:
+            with SessionLocal() as db:
+                await svc.fetch_prices(db=db, page=1, page_size=50, refresh=True)
+            logger.info("Scheduled Mandi incremental sync completed cleanly.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Scheduled Mandi sync failed: %s", exc)
+        await asyncio.sleep(max(300, settings.MANDI_CACHE_TTL_MINUTES * 60))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting %s (env=%s)", settings.APP_NAME, settings.APP_ENV)
@@ -37,7 +55,20 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed_initial_data(db)
     settings.upload_path  # ensure upload directory exists
-    yield
+    sync_task = (
+        asyncio.create_task(_mandi_background_sync_worker())
+        if settings.ENABLE_MANDI_BACKGROUND_SYNC
+        else None
+    )
+    try:
+        yield
+    finally:
+        if sync_task is not None:
+            sync_task.cancel()
+            try:
+                await sync_task
+            except asyncio.CancelledError:
+                pass
     logger.info("Shutting down %s", settings.APP_NAME)
 
 
@@ -146,7 +177,11 @@ async def readiness_check():
         logger.warning("Readiness weather probe failed: %s", exc)
         weather_status = "unreachable"
 
-    market_status = "live_agmarknet" if bool(settings.DATA_GOV_API_KEY.strip()) else "demo_reference_only"
+    market_status = (
+        "live_agmarknet"
+        if bool(settings.DATA_GOV_API_KEY.strip() or settings.DATA_GOV_USE_PUBLIC_FALLBACK)
+        else "demo_reference_only"
+    )
     email_status = "configured" if get_email_config().is_configured else "unconfigured"
 
     overall_ready = db_status == "ok" and storage_status == "ok"

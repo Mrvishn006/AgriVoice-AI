@@ -129,19 +129,25 @@ CREATE TABLE IF NOT EXISTS market_price_records (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     commodity VARCHAR(120) NOT NULL,
     variety VARCHAR(120) NULL,
+    grade VARCHAR(60) NULL,
     market_name VARCHAR(150) NOT NULL,
     district VARCHAR(120) NOT NULL,
     state VARCHAR(100) NOT NULL,
     min_price_inr DECIMAL(10, 2) NOT NULL,
     max_price_inr DECIMAL(10, 2) NOT NULL,
     modal_price_inr DECIMAL(10, 2) NOT NULL,
+    price_per_kg_inr DECIMAL(10, 2) NULL,
     unit VARCHAR(40) NOT NULL DEFAULT 'Quintal',
     data_source VARCHAR(120) NOT NULL,
+    source_status VARCHAR(32) NOT NULL DEFAULT 'DEMO',
+    record_hash VARCHAR(64) NULL,
     is_live BOOLEAN NOT NULL DEFAULT FALSE,
     is_demo BOOLEAN NOT NULL DEFAULT TRUE,
     price_date DATE NOT NULL,
     fetched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_mandi_lookup (commodity, state, market_name, price_date)
+    INDEX idx_mandi_lookup (commodity, state, market_name, price_date),
+    INDEX idx_mandi_district_date (district, price_date),
+    INDEX idx_mandi_hash (record_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 8. User Alerts

@@ -48,7 +48,7 @@ AgriVoice AI combines an offline-capable Jetpack Compose Android app with a stat
 - Farmers speak naturally using **Android `SpeechRecognizer`** (with audio-clip fallback recording via `AudioClipRecorder` and text input fallback) and listen to spoken guidance via **Android `TextToSpeech`**.
 - **Device GPS + Open-Meteo** provides real coordinate-based forecasts (`apparent_temperature`, cardinal wind direction, 12-hour forecast, 5-day forecast) and Open-Meteo village/town/PIN search without hardcoded default locations.
 - **Room local cache + WorkManager (`SyncWorker`)** keeps conversations, weather, mandi lookups, farming knowledge, and schemes usable offline and replays queued updates on reconnection.
-- **Strict zero-fabrication design:** When paid cloud keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, `DATA_GOV_API_KEY`, `RESEND_API_KEY`) are not configured, responses explicitly surface honest fallback/demo flags (`is_live_ai=false`, `is_demo=true`, `provider_configured=false`) instead of pretending live data.
+- **Zero-paid-API-key architecture:** Mandi prices connect directly to Government of India OGD (`data.gov.in`) public datasets without mandatory paid keys, weather uses keyless Open-Meteo APIs, and Crop Doctor runs an open-licensed `MobileNetV3-Small` ONNX model (`5.94 MB`, `35` classes across `15` crops) natively offline on Android (`onnxruntime-android`) and on the backend (`onnxruntime`). Optional paid keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, `RESEND_API_KEY`) only enhance assistant Q&A / email OTP when provided; every fallback is explicitly flagged rather than pretending live external AI.
 
 ---
 
@@ -58,9 +58,9 @@ AgriVoice AI combines an offline-capable Jetpack Compose Android app with a stat
 |---|---|
 | 🎙️ **Voice Assistant (`en`, `te`, `hi` + 20 extensible languages)** | Working UI, `SpeechRecognizer` + `AudioClipRecorder` + `TextToSpeech`, race-guarded ViewModel & double-speak guard. Uses `rule_based_agronomy` fallback until `GEMINI_API_KEY`/`OPENAI_API_KEY`/`SARVAM_API_KEY` is configured in `backend/.env`. |
 | 🌐 **Multilingual Indian Language Registry** | Supports English + all 22 Scheduled Indian Languages (`LanguageRegistry.kt` & `/api/v1/profile/languages`), with prioritized `en-IN`, `te-IN`, `hi-IN` flows. |
-| 🌱 **Crop Doctor Image Analysis** | CameraX / Photo Picker + client JPEG downscaling (`1280px`, 82%) + Pillow MIME validation + safe triage history. Uses `safe_triage_no_vision_key` until a vision AI key is configured. |
+| 🌱 **Crop Doctor Image Analysis (Online + On-Device Offline ONNX)** | CameraX / Photo Picker + client JPEG downscaling + EXIF privacy stripping + `MobileNetV3-Small` ONNX model (`35` classes across `15` crops, trained on Rice Leaf, Chilli Leaf `CC-BY-4.0`, and PlantDoc `CC-BY-4.0`; `63.53%` held-out test accuracy on wild field photos, `13.41 ms` CPU latency) running both on FastAPI (`onnxruntime`) and offline inside Android (`onnxruntime-android`), with top-3 candidates, OOD/dark rejection, unsupported-crop ICAR/KVK guardrails, and TTS output. |
 | 🌦️ **GPS & Live Weather Intelligence** | **Live Open-Meteo Forecast & Geocoding API verified** (keyless), Fused/LocationManager GPS (`Precise`, `Approximate`, `Denied`, `GPS Disabled`, coordinate fallback), manual search, 30-min DB cache, circuit breaker, and Room cache. |
-| 💰 **Agricultural Market (Mandi) Prices** | Connects to Agmarknet (`data.gov.in`) when `DATA_GOV_API_KEY` is set; otherwise serves explicitly labeled reference rows (`is_demo=true`, `is_live=false`). |
+| 💰 **Agricultural Market (Mandi) Prices (Zero-Key Public OGD)** | Multi-source adapter engine (`ogd_agmarknet_daily_json`, `data_gov_csv`, `ogd_agmarknet_variety_hist`, `ceda_agmarknet`, `enam_public`): fetches live OGD `data.gov.in` AGMARKNET prices using the public catalog key when no personal `DATA_GOV_API_KEY` is supplied, validates min <= modal <= max & dates, deduplicates hashes, caches in DB, compares markets (`/compare`), parses Telugu/Hindi voice queries (`"Warangal lo patti dhara entha?"`), and surfaces honest status (`LIVE OFFICIAL DATA`, `PUBLIC DATA`, `HISTORICAL`, `CACHED`, `DEMO`). |
 | 💧 **Irrigation Guidance** | Combines crop, soil type, irrigation method, growth stage, and weather forecast rainfall to explain watering schedules. |
 | 📚 **Farming Knowledge & 🏛️ Government Schemes** | Offline-cached Room + seeded multilingual agronomy guides (`en`, `te`, `hi`) and government schemes with `.gov.in` links and `last_verified` timestamps. |
 | 👤 **Auth, Email OTP & Profile Management** | Phone + PIN auth (JWT HS256), Resend email OTP verification / OTP login / PIN reset (verified via mocked tests; requires `RESEND_API_KEY` + verified sender domain for live email delivery), full account deletion. |
@@ -108,12 +108,14 @@ For endpoint schemas and design details, see [docs/ARCHITECTURE.md](docs/ARCHITE
 ```text
 AgriVoice-AI/
 ├── android/                     # Native Android Studio Gradle project (minSdk 24, targetSdk 34)
-│   ├── app/src/main/            # Kotlin source, Compose screens, ViewModels, Room, Retrofit, Voice
-│   ├── app/src/test/            # 18 JVM unit tests across 7 suites
+│   ├── app/src/main/assets/     # Bundled MobileNetV3-Small ONNX model, labels & ICAR registry
+│   ├── app/src/main/            # Kotlin source, Compose screens, ViewModels, Room, Retrofit, Voice, ONNX ML
+│   ├── app/src/test/            # 23 JVM unit tests across 8 suites
 │   └── app/src/androidTest/     # Instrumentation smoke test (MainActivitySmokeTest)
 ├── backend/                     # Python FastAPI REST backend
-│   ├── app/                     # Routers (/api/v1/*), providers, services, SQLAlchemy models, migrations
-│   ├── tests/                   # 25 pytest tests (SQLite & MySQL 8.0 compatible)
+│   ├── app/                     # Routers (/api/v1/*), Mandi adapters, services, SQLAlchemy models, migrations
+│   ├── ml/                      # Public dataset pipeline, MobileNetV3 training, ONNX export, evaluation, model card
+│   ├── tests/                   # 36 pytest tests (SQLite & MySQL 8.0 compatible)
 │   ├── schema.sql               # MySQL 8.0 utf8mb4 DDL (12 tables)
 │   ├── requirements.txt         # Backend Python dependencies
 │   └── .env.example             # Safe backend environment template
@@ -194,13 +196,14 @@ Never commit `.env` files, API keys, or `.jks`/`.keystore` files.
 
 | Suite / Check | Environment Tested | Result |
 |---|---|---|
-| **Backend Static Analysis (`ruff`)** | `backend/app` (`E,F,W`, ignore `E501`) | **PASSED** (`All checks passed!`) |
-| **Backend Pytest (SQLite)** | `backend/tests/` (`pytest -v`) | **PASSED** (`29 passed`, 1 Starlette deprecation warning) |
-| **Backend Integration + Restart Persistence (Real MySQL `8.0.46`)** | `mysqld.exe 8.0.46`, `schema.sql` 12 tables, `pytest -v`, Uvicorn restart test | **PASSED** (`29 passed`; registration, profile & Telugu history persisted across process restart; delete verified `0` rows remaining) |
-| **Live External Weather API** | `uvicorn` -> Open-Meteo Forecast & Geocoding APIs | **PASSED** (`200 OK` live 5-day + 12-hourly forecast, humidity, precip probability & geocoding; repeat call `is_cached=true`; `/health/ready` `"weather_provider": "reachable"`) |
-| **Android Lint (`lintDebug`, `lintVitalRelease`)** | Gradle `8.9`, JDK `21` | **PASSED** (`BUILD SUCCESSFUL`, `lintDebug`: 0 errors, 67 warnings) |
-| **Android JVM Unit Tests** | `testDebugUnitTest` across 8 test suites | **PASSED** (`22 passed, 0 failed, 0 skipped`) |
-| **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`assembleRelease` blocks placeholder/missing `AGRIVOICE_PROD_BASE_URL` unless explicitly opted into local signing verification; `apksigner verify` & `jarsigner -verify` clean) |
+| **Backend Static Analysis (`ruff`)** | `backend/app` + `backend/ml/*` (`E,F,W`, ignore `E501`) | **PASSED** (`All checks passed!`) |
+| **Backend Pytest (SQLite)** | `backend/tests/` (`pytest -v`) | **PASSED** (`36 passed`, 1 Starlette deprecation warning) |
+| **Backend Integration + Restart Persistence (Real MySQL `8.0.46`)** | `mysqld.exe 8.0.46`, `schema.sql` 12 tables, `pytest -v`, Uvicorn restart test | **PASSED** (`36 passed`; registration, profile & Telugu history persisted across process restart; delete verified `0` rows remaining) |
+| **Zero-Key Live Public APIs (AGMARKNET + Open-Meteo)** | FastAPI `TestClient` -> `data.gov.in` public resource `9ef84268-...`, Open-Meteo | **PASSED** (`200 OK` live Cotton & Paddy comparison `LIVE OFFICIAL DATA`, live `26.7°C` Weather, `/crop-doctor/health` `local_onnx_ready=true`) |
+| **ML Evaluation (Held-Out Field Test Set)** | `evaluate_model.py` on `329` unseen images (`plantdoc`, `chilli_leaf`, `rice_leaf`) | **VERIFIED** (`63.53%` Top-1 Accuracy, `58.99%` Macro-F1, `85.00%` Chilli subset, `13.41 ms` CPU latency, `3/3` OOD dark/blank rejection) |
+| **Android Lint (`lintDebug`, `lintVitalRelease`)** | Gradle `8.9`, JDK `21` | **PASSED** (`BUILD SUCCESSFUL`, `lint-results-debug.xml`: `0` errors, `67` warnings) |
+| **Android JVM Unit Tests** | `testDebugUnitTest` across 8 test suites | **PASSED** (`23 passed, 0 failed, 0 skipped`) |
+| **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`assembleRelease` blocks placeholder/missing `AGRIVOICE_PROD_BASE_URL` unless explicitly opted into local signing verification; `apksigner verify` & `jarsigner -verify` clean; bundles `crop_doctor_model.onnx` + `onnxruntime-android`) |
 | **Physical Device / Emulator UI Tests** | `MainActivitySmokeTest`, GPS, Mic STT, Speaker TTS, CameraX, Airplane-Mode Sync | **NOT EXECUTED** (`adb devices` = 0, no AVD images installed locally; see [`REAL_DEVICE_TESTING_CHECKLIST.md`](docs/reports/REAL_DEVICE_TESTING_CHECKLIST.md)) |
 
 Detailed test logs and checklists live under [`docs/reports/`](docs/reports/).
@@ -220,7 +223,7 @@ Detailed test logs and checklists live under [`docs/reports/`](docs/reports/).
 ## ⚠️ Current Limitations
 
 1. **No physical device / emulator run executed yet:** Hardware GPS, Telugu/Hindi/English `SpeechRecognizer`, `TextToSpeech`, CameraX image capture, and Doze/`SyncWorker` transitions remain unexecuted without a physical phone or Firebase Test Lab run.
-2. **External paid integrations unconfigured:** `GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, `DATA_GOV_API_KEY`, and `RESEND_API_KEY` are absent from the repo; without them the backend operates in safe rule-based/demo-flagged modes.
+2. **Optional paid cloud integrations:** `GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, personal `DATA_GOV_API_KEY`, and `RESEND_API_KEY` are absent from the repo. Mandi prices & Crop Doctor vision already work without paid keys via OGD public data + local ONNX; cloud LLM vision and Resend email OTP activate when server keys are added.
 3. **Not yet deployed to a public HTTPS host:** [`deploy/`](deploy/) manifests await a domain, cloud server, and TLS certificates. Release builds currently default to the placeholder `https://api.agrivoice.example.com/` until rebuilt with `-PAGRIVOICE_PROD_BASE_URL`.
 
 ---

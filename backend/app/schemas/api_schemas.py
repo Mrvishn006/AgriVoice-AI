@@ -218,13 +218,26 @@ class PossibleCause(BaseModel):
     reasoning: str
 
 
+class CropDoctorCandidate(BaseModel):
+    class_id: str
+    crop: str
+    disease_name: str
+    confidence: float
+    registry_id: Optional[str] = None
+
+
 class CropDoctorResponse(BaseModel):
     analysis_id: int
     crop_type: Optional[str]
     crop_age_days: Optional[int]
     possible_causes: list[PossibleCause]
+    top_candidates: list[CropDoctorCandidate] = Field(default_factory=list)
     confidence_level: str
     confidence_score: float
+    is_uncertain: bool = True
+    is_healthy: bool = False
+    unsupported_crop: bool = False
+    uncertainty_reason: Optional[str] = None
     follow_up_questions: list[str]
     safe_next_steps: list[str]
     prevention_guidance: list[str]
@@ -235,6 +248,50 @@ class CropDoctorResponse(BaseModel):
     image_retained: bool = True
     image_quality_note: Optional[str] = None
     created_at: datetime
+
+
+class CropDoctorSupportedCropItem(BaseModel):
+    crop: str
+    total_entries: int
+    visual_model_classes: int
+    advisory_only_classes: int
+
+
+class DiseaseKnowledgeItem(BaseModel):
+    id: str
+    crop: str
+    disease_name: str
+    scientific_name: Optional[str] = None
+    common_symptoms: str
+    visual_symptoms: str
+    causes: str
+    favorable_conditions: str
+    preventive_measures: list[str]
+    safe_management_guidance: str
+    references: list[str]
+    dataset_source: str
+    model_supported: bool
+
+
+class CropDoctorModelInfoResponse(BaseModel):
+    model_available: bool
+    architecture: str
+    runtime: str
+    model_file: Optional[str] = None
+    model_size_bytes: int = 0
+    num_classes: int = 0
+    supported_visual_crops: list[str] = Field(default_factory=list)
+    temperature: float = 1.0
+    confidence_threshold: float = 0.45
+    evaluation_summary: dict[str, Any] = Field(default_factory=dict)
+    datasets: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CropDoctorHealthResponse(BaseModel):
+    status: str
+    local_onnx_ready: bool
+    registry_diseases_count: int
+    cloud_vision_configured: bool
 
 
 # --- Crops & Alerts ---
@@ -328,16 +385,19 @@ class WeatherResponse(BaseModel):
 # --- Mandi ---
 class MandiPriceItem(BaseModel):
     commodity: str
-    variety: Optional[str]
+    variety: Optional[str] = None
+    grade: Optional[str] = None
     market_name: str
     district: str
     state: str
     min_price_inr: float
     max_price_inr: float
     modal_price_inr: float
+    price_per_kg_inr: Optional[float] = None
     unit: str
     price_date: str
     data_source: str
+    source_status: str = "DEMO"
     is_live: bool
     is_demo: bool
 
@@ -346,9 +406,61 @@ class MandiPriceResponse(BaseModel):
     items: list[MandiPriceItem]
     is_live: bool
     is_demo: bool
+    status: str = "DEMO"
     data_source: str
     notice: str
     last_updated: str
+    total: int = 0
+    page: int = 1
+    page_size: int = 25
+
+
+class MandiCompareResponse(BaseModel):
+    commodity: str
+    state: Optional[str] = None
+    status: str
+    data_source: str
+    notice: str
+    highest_modal_market: Optional[str] = None
+    highest_modal_price_inr: Optional[float] = None
+    lowest_modal_price_inr: Optional[float] = None
+    price_spread_inr: float = 0.0
+    markets: list[MandiPriceItem]
+    last_updated: str
+
+
+class MandiCommodityItem(BaseModel):
+    commodity: str
+    record_count: int
+    latest_date: str
+
+
+class MandiMarketItem(BaseModel):
+    market_name: str
+    district: str
+    state: str
+    latest_date: str
+
+
+class MandiSourceStatusItem(BaseModel):
+    name: str
+    display_name: str
+    requires_personal_key: bool
+    public_fallback_active: bool
+    configured: bool
+    circuit_breaker: dict[str, Any]
+    notes: str
+
+
+class MandiHealthResponse(BaseModel):
+    status: str
+    live_or_cached_records: int
+    demo_records: int
+    latest_non_demo_price_date: Optional[str] = None
+    last_sync_at: Optional[str] = None
+    last_sync_source: Optional[str] = None
+    last_sync_error: Optional[str] = None
+    circuit_breakers: dict[str, Any]
 
 
 # --- Irrigation ---

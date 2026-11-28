@@ -1,0 +1,44 @@
+{
+  "best_val_acc": 0.6626,
+  "best_val_macro_f1": 0.6474,
+  "temperature": 1.0,
+  "onnx_size_bytes": 6224559,
+  "onnx_pytorch_max_diff": 3.14e-06,
+  "history": [
+    {
+      "phase": "finetune",
+      "epoch": 1,
+      "train_loss": 0.9186,
+      "val_acc": 0.6292,
+      "val_macro_f1": 0.6162
+    },
+    {
+      "phase": "finetune",
+      "epoch": 2,
+      "train_loss": 0.8489,
+      "val_acc": 0.6261,
+      "val_macro_f1": 0.6112
+    },
+    {
+      "phase": "finetune",
+      "epoch": 3,
+      "train_loss": 0.7731,
+      "val_acc": 0.6444,
+      "val_macro_f1": 0.6167
+    },
+    {
+      "phase": "finetune",
+      "epoch": 4,
+      "train_loss": 0.7279,
+      "val_acc": 0.6626,
+      "val_macro_f1": 0.6474
+    },
+    {
+      "phase": "finetune",
+      "epoch": 5,
+      "train_loss": 0.7069,
+      "val_acc": 0.6596,
+      "val_macro_f1": 0.6445
+    }
+  ]
+}

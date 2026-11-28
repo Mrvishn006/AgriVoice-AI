@@ -189,13 +189,15 @@ data class MandiVoiceQuery(
 fun parseMandiVoiceQuery(spoken: String): MandiVoiceQuery {
     val q = spoken.trim().lowercase()
     val commodities = listOf(
-        "Cotton" to listOf("cotton", "kapas", "పత్తి", "कपास"),
-        "Paddy" to listOf("paddy", "rice", "dhan", "వరి", "धान", "चावल"),
-        "Chilli" to listOf("chilli", "chili", "mirchi", "మిరప", "मिर्च"),
-        "Maize" to listOf("maize", "corn", "makka", "మొక్కజొన్న", "मक्का"),
-        "Turmeric" to listOf("turmeric", "haldi", "పసుపు", "हल्दी"),
-        "Wheat" to listOf("wheat", "gehu", "గోధుమ", "गेहूं", "गेहूँ"),
-        "Tomato" to listOf("tomato", "టమాటా", "టమోటా", "टमाटर")
+        "Cotton" to listOf("cotton", "kapas", "patti", "పత్తి", "कपास"),
+        "Paddy" to listOf("paddy", "rice", "dhan", "vari", "biyyam", "వరి", "धान", "चावल"),
+        "Chilli" to listOf("chilli", "chili", "mirchi", "mirapa", "మిరప", "मिर्च"),
+        "Maize" to listOf("maize", "corn", "makka", "mokkajonna", "మొక్కజొన్న", "मक्का"),
+        "Turmeric" to listOf("turmeric", "haldi", "pasupu", "పసుపు", "हल्दी"),
+        "Wheat" to listOf("wheat", "gehu", "godhuma", "గోధుమ", "गेहूं", "गेहूँ"),
+        "Tomato" to listOf("tomato", "tamata", "టమాటా", "టమోటా", "टमाटर"),
+        "Onion" to listOf("onion", "ullipayalu", "pyaj", "ఉల్లి", "प्याज"),
+        "Groundnut" to listOf("groundnut", "peanut", "verusenaga", "వేరుశనగ", "मूंगफली")
     )
     val states = listOf(
         "Telangana" to listOf("telangana", "తెలంగాణ", "तेलंगाना"),
@@ -265,6 +267,8 @@ fun parseIrrigationVoiceQuery(spoken: String): IrrigationVoiceInputs {
 data class MandiUiState(
     val isLoading: Boolean = false,
     val data: MandiPriceResponseDto? = null,
+    val isComparing: Boolean = false,
+    val comparison: com.agrivoice.ai.data.remote.MandiCompareResponseDto? = null,
     val fromCache: Boolean = false,
     val cachedAtEpochMs: Long? = null,
     val cacheNotice: String? = null,
@@ -275,19 +279,50 @@ class MandiViewModel(private val repository: MandiGateway) : ViewModel() {
     private val _uiState = MutableStateFlow(MandiUiState())
     val uiState: StateFlow<MandiUiState> = _uiState.asStateFlow()
 
-    fun loadPrices(commodity: String? = null, state: String? = null, market: String? = null) {
+    fun loadPrices(
+        commodity: String? = null,
+        state: String? = null,
+        market: String? = null,
+        refresh: Boolean = false
+    ) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            when (val res = repository.fetchPrices(commodity, state, market)) {
-                is DataOutcome.Success -> _uiState.value = MandiUiState(
+            val outcome = if (refresh) {
+                repository.fetchPricesWithRefresh(commodity, state, market, refresh = true)
+            } else {
+                repository.fetchPrices(commodity, state, market)
+            }
+            when (outcome) {
+                is DataOutcome.Success -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    data = res.data,
-                    fromCache = res.fromCache,
-                    cachedAtEpochMs = res.cachedAtEpochMs,
-                    cacheNotice = res.cacheNotice
+                    data = outcome.data,
+                    fromCache = outcome.fromCache,
+                    cachedAtEpochMs = outcome.cachedAtEpochMs,
+                    cacheNotice = outcome.cacheNotice
                 )
                 is DataOutcome.Failure -> _uiState.value = _uiState.value.copy(
                     isLoading = false,
+                    errorMessage = outcome.message
+                )
+            }
+        }
+    }
+
+    fun compareMarkets(commodity: String, state: String? = null) {
+        val clean = commodity.trim()
+        if (clean.length < 2) {
+            _uiState.value = _uiState.value.copy(errorMessage = "Enter or select a crop name to compare across mandis.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isComparing = true, errorMessage = null)
+            when (val res = repository.compareMarkets(clean, state)) {
+                is DataOutcome.Success -> _uiState.value = _uiState.value.copy(
+                    isComparing = false,
+                    comparison = res.data
+                )
+                is DataOutcome.Failure -> _uiState.value = _uiState.value.copy(
+                    isComparing = false,
                     errorMessage = res.message
                 )
             }
