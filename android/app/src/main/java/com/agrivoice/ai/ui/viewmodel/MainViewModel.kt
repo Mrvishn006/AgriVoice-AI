@@ -125,7 +125,10 @@ class MainViewModel(
     fun selectLanguage(languageCode: String) {
         viewModelScope.launch {
             prefsStore.setPreferredLanguage(languageCode)
-            authGateway.syncProfile(ProfileUpdateRequestDto(preferredLanguage = languageCode))
+            val snap = prefsStore.getSnapshot()
+            if (snap.onboardingCompleted && snap.authToken.isNotBlank()) {
+                authGateway.syncProfile(ProfileUpdateRequestDto(preferredLanguage = languageCode))
+            }
         }
     }
 
@@ -145,13 +148,16 @@ class MainViewModel(
         viewModelScope.launch {
             prefsStore.setConsents(micGranted, cameraGranted, locationGranted)
             prefsStore.setPermissionsReviewed(true)
-            authGateway.syncProfile(
-                ProfileUpdateRequestDto(
-                    micConsent = micGranted,
-                    cameraConsent = cameraGranted,
-                    locationConsent = locationGranted
+            val snap = prefsStore.getSnapshot()
+            if (snap.authToken.isNotBlank()) {
+                authGateway.syncProfile(
+                    ProfileUpdateRequestDto(
+                        micConsent = micGranted,
+                        cameraConsent = cameraGranted,
+                        locationConsent = locationGranted
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -220,16 +226,23 @@ class MainViewModel(
 
     fun updateBackendUrl(url: String) {
         viewModelScope.launch {
-            if (url.isNotBlank()) {
-                prefsStore.setBackendBaseUrl(url.trim())
-                prefsStore.clearAuth()
-                val ok = authGateway.checkHealthAndRefresh()
-                _backendReachable.value = ok
-                _statusMessage.value = if (ok) {
-                    "Server URL updated and connected."
-                } else {
-                    "Server URL saved, but server did not respond to /health."
-                }
+            val validated = com.agrivoice.ai.data.remote.ApiClientProvider.normalizeAndValidateUrl(
+                url,
+                com.agrivoice.ai.BuildConfig.DEBUG
+            )
+            validated.onFailure { err ->
+                _statusMessage.value = err.message ?: "Invalid backend URL format."
+                return@launch
+            }
+            val cleanUrl = validated.getOrThrow()
+            prefsStore.setBackendBaseUrl(cleanUrl)
+            prefsStore.clearAuth()
+            val ok = authGateway.checkHealthAndRefresh()
+            _backendReachable.value = ok
+            _statusMessage.value = if (ok) {
+                "Server URL updated ($cleanUrl) and connected."
+            } else {
+                "Server URL saved ($cleanUrl), but server did not respond to /health."
             }
         }
     }

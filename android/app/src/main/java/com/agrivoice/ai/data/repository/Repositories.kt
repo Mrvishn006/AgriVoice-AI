@@ -2,9 +2,11 @@ package com.agrivoice.ai.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.agrivoice.ai.BuildConfig
 import com.agrivoice.ai.data.local.AgriDatabase
 import com.agrivoice.ai.data.local.AlertCacheEntity
 import com.agrivoice.ai.data.local.ConversationEntity
+import com.agrivoice.ai.data.local.CropAnalysisCacheEntity
 import com.agrivoice.ai.data.local.CropCacheEntity
 import com.agrivoice.ai.data.local.KnowledgeCacheEntity
 import com.agrivoice.ai.data.local.MandiCacheEntity
@@ -12,7 +14,9 @@ import com.agrivoice.ai.data.local.PendingSyncEntity
 import com.agrivoice.ai.data.local.SchemeCacheEntity
 import com.agrivoice.ai.data.local.UserPreferencesStore
 import com.agrivoice.ai.data.local.WeatherCacheEntity
-import com.agrivoice.ai.BuildConfig
+import com.agrivoice.ai.ml.OfflineAgronomyEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.agrivoice.ai.data.remote.ApiClientProvider
 import com.agrivoice.ai.data.remote.AssistantAskRequestDto
 import com.agrivoice.ai.data.remote.AssistantAskResponseDto
@@ -93,6 +97,12 @@ class AuthRepository(
     override var lastAuthFailure: String? = null
         private set
 
+    private fun isLocalOrLanUrl(url: String): Boolean {
+        val low = url.lowercase()
+        return low.contains("10.0.2.2") || low.contains("127.0.0.1") ||
+            low.contains("localhost") || low.contains("192.168.") || low.contains("10.")
+    }
+
     override suspend fun ensureAuthenticated(): Boolean {
         val snap = prefsStore.getSnapshot()
         if (snap.authToken.isNotBlank()) {
@@ -100,7 +110,23 @@ class AuthRepository(
             return true
         }
 
-        val phone = snap.phoneNumber.ifBlank { "9000${(100000..999999).random()}" }
+        val url = snap.backendBaseUrl.ifBlank { BuildConfig.DEFAULT_BASE_URL }
+        if (!BuildConfig.DEBUG && ApiClientProvider.isPlaceholderBackendUrl(url)) {
+            lastAuthFailure = "Backend URL is still set to placeholder ($url). Update your server URL in Profile Settings."
+            return false
+        }
+        val hasTransport = connectivityObserver?.hasNetworkTransport?.value ?: true
+        val isOnline = connectivityObserver?.isOnline?.value ?: true
+        if (!hasTransport && !isLocalOrLanUrl(url)) {
+            lastAuthFailure = NetworkErrorClassifier.classify(null, false, url).userMessage
+            return false
+        }
+        if (!isOnline && !isLocalOrLanUrl(url)) {
+            lastAuthFailure = NetworkErrorClassifier.classify(null, false, url).userMessage
+            return false
+        }
+
+        val phone = prefsStore.ensureGuestPhoneNumber()
         val pin = "1234"
         return when (val res = registerOrLogin(phone, pin, snap.fullName.ifBlank { "Farmer" }, snap.preferredLanguage)) {
             is DataOutcome.Success -> {
@@ -331,8 +357,9 @@ class VoiceAssistantRepository(
     override suspend fun syncFromServer(): DataOutcome<Unit> {
         return try {
             if (!authGateway.ensureAuthenticated()) return DataOutcome.Failure("Offline")
+            val hasPendingChat = db.pendingSyncDao().getAll().any { it.actionType == "assistant_question" }
             val remote = apiProvider.service().getConversationHistory(limit = 100)
-            if (remote.isNotEmpty()) {
+            if (remote.isNotEmpty() && !hasPendingChat) {
                 activeSessionId = remote.last().sessionId
                 db.conversationDao().clearAll()
                 db.conversationDao().insertAll(
@@ -380,8 +407,9 @@ class VoiceAssistantRepository(
 
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                if (isSimpleGreeting(trimmed)) {
-                    val localResp = localGreetingFallback(languageCode)
+                val localResp = OfflineAgronomyEngine.answerOffline(trimmed, languageCode, activeSessionId, cropContext)
+                    ?: if (isSimpleGreeting(trimmed)) localGreetingFallback(languageCode) else null
+                if (localResp != null) {
                     db.conversationDao().insert(
                         ConversationEntity(
                             sessionId = localResp.sessionId,
@@ -394,7 +422,7 @@ class VoiceAssistantRepository(
                             confidenceNote = localResp.confidenceNote
                         )
                     )
-                    return DataOutcome.Success(localResp)
+                    return DataOutcome.Success(localResp, fromCache = true, cacheNotice = localResp.confidenceNote)
                 }
                 queueQuestionForSync(trimmed, languageCode, inputMode)
                 return DataOutcome.Failure(
@@ -428,8 +456,9 @@ class VoiceAssistantRepository(
             )
             DataOutcome.Success(resp)
         } catch (e: Exception) {
-            if (isSimpleGreeting(trimmed)) {
-                val localResp = localGreetingFallback(languageCode)
+            val localResp = OfflineAgronomyEngine.answerOffline(trimmed, languageCode, activeSessionId, cropContext)
+                ?: if (isSimpleGreeting(trimmed)) localGreetingFallback(languageCode) else null
+            if (localResp != null) {
                 db.conversationDao().insert(
                     ConversationEntity(
                         sessionId = localResp.sessionId,
@@ -442,7 +471,7 @@ class VoiceAssistantRepository(
                         confidenceNote = localResp.confidenceNote
                     )
                 )
-                return DataOutcome.Success(localResp)
+                return DataOutcome.Success(localResp, fromCache = true, cacheNotice = localResp.confidenceNote)
             }
             queueQuestionForSync(trimmed, languageCode, inputMode)
             DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
@@ -532,8 +561,24 @@ class CropDoctorRepository(
     private val authGateway: AuthGateway,
     private val connectivityObserver: ConnectivityObserver? = null,
     private val prefsStore: UserPreferencesStore? = null,
-    private val offlineClassifier: com.agrivoice.ai.ml.OfflineCropDoctorGateway? = null
+    private val offlineClassifier: com.agrivoice.ai.ml.OfflineCropDoctorGateway? = null,
+    private val db: AgriDatabase? = null,
+    private val gson: Gson = Gson()
 ) : CropDoctorGateway {
+
+    private suspend fun cacheAnalysis(dto: CropDoctorResponseDto) {
+        db?.cropAnalysisCacheDao()?.upsert(
+            CropAnalysisCacheEntity(
+                analysisId = dto.analysisId,
+                cropType = dto.cropType,
+                confidenceLevel = dto.confidenceLevel,
+                confidenceScore = dto.confidenceScore,
+                providerUsed = dto.providerUsed,
+                payloadJson = gson.toJson(dto),
+                savedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+    }
 
     override suspend fun analyzeImage(
         imageFile: File,
@@ -564,18 +609,23 @@ class CropDoctorRepository(
                 affectedArea = affectedArea?.takeIf { it.isNotBlank() }?.toRequestBody(textMedia),
                 languageCode = languageCode.toRequestBody(textMedia)
             )
+            cacheAnalysis(resp)
             DataOutcome.Success(resp)
         } catch (e: Exception) {
             val offline = offlineClassifier
             if (offline != null) {
-                return DataOutcome.Success(
+                val res = withContext(Dispatchers.IO) {
                     offline.classifyOffline(
                         imageFile = imageFile,
                         cropType = cropType,
                         cropAgeDays = cropAgeDays,
                         symptoms = symptoms,
                         languageCode = languageCode
-                    ),
+                    )
+                }
+                cacheAnalysis(res)
+                return DataOutcome.Success(
+                    res,
                     fromCache = true,
                     cacheNotice = "Server unreachable — analyzed offline using on-device MobileNetV3 ONNX model."
                 )
@@ -596,8 +646,12 @@ class CropDoctorRepository(
         }
         val offline = offlineClassifier
             ?: return DataOutcome.Failure("Offline on-device model unavailable.")
+        val res = withContext(Dispatchers.IO) {
+            offline.classifyOffline(imageFile, cropType, cropAgeDays, symptoms, languageCode)
+        }
+        cacheAnalysis(res)
         return DataOutcome.Success(
-            offline.classifyOffline(imageFile, cropType, cropAgeDays, symptoms, languageCode),
+            res,
             fromCache = true
         )
     }
@@ -605,18 +659,48 @@ class CropDoctorRepository(
     override suspend fun getHistory(): DataOutcome<List<CropDoctorResponseDto>> {
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
+                throw IllegalStateException("Offline")
             }
-            DataOutcome.Success(apiProvider.service().getCropDoctorHistory())
+            val remote = apiProvider.service().getCropDoctorHistory()
+            db?.cropAnalysisCacheDao()?.upsertAll(
+                remote.map {
+                    CropAnalysisCacheEntity(
+                        analysisId = it.analysisId,
+                        cropType = it.cropType,
+                        confidenceLevel = it.confidenceLevel,
+                        confidenceScore = it.confidenceScore,
+                        providerUsed = it.providerUsed,
+                        payloadJson = gson.toJson(it),
+                        savedAtEpochMs = System.currentTimeMillis()
+                    )
+                }
+            )
+            val merged = db?.cropAnalysisCacheDao()?.getRecent(20)
+                ?.map { gson.fromJson(it.payloadJson, CropDoctorResponseDto::class.java) }
+                ?: remote
+            DataOutcome.Success(merged)
         } catch (e: Exception) {
-            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
+            val cached = db?.cropAnalysisCacheDao()?.getRecent(20).orEmpty()
+            if (cached.isNotEmpty()) {
+                DataOutcome.Success(
+                    cached.map { gson.fromJson(it.payloadJson, CropDoctorResponseDto::class.java) },
+                    fromCache = true,
+                    cacheNotice = "Showing locally saved Crop Doctor checks."
+                )
+            } else {
+                DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
+            }
         }
     }
 
     override suspend fun deleteRecord(analysisId: Long): DataOutcome<Boolean> {
+        db?.cropAnalysisCacheDao()?.deleteById(analysisId)
+        if (analysisId <= 0L) {
+            return DataOutcome.Success(true)
+        }
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
+                return DataOutcome.Success(true)
             }
             apiProvider.service().deleteCropDoctorRecord(analysisId)
             DataOutcome.Success(true)
@@ -751,10 +835,58 @@ class MandiRepository(
             DataOutcome.Success(resp, fromCache = false, cachedAtEpochMs = nowMs)
         } catch (e: Exception) {
             val reason = classifyThrowable(e, connectivityObserver, prefsStore)
-            val cached = db.mandiCacheDao().getByKey(key)
-            if (cached != null) {
-                val dto = gson.fromJson(cached.payloadJson, MandiPriceResponseDto::class.java)
-                DataOutcome.Success(dto, fromCache = true, cachedAtEpochMs = cached.savedAtEpochMs, cacheNotice = reason)
+            val exact = db.mandiCacheDao().getByKey(key)
+            if (exact != null) {
+                val dto = gson.fromJson(exact.payloadJson, MandiPriceResponseDto::class.java)
+                val marked = dto.copy(
+                    status = if (dto.isDemo) "DEMO" else "CACHED",
+                    isLive = false,
+                    items = dto.items.map {
+                        it.copy(
+                            isLive = false,
+                            sourceStatus = if (it.isDemo) "DEMO" else "CACHED"
+                        )
+                    }
+                )
+                return DataOutcome.Success(marked, fromCache = true, cachedAtEpochMs = exact.savedAtEpochMs, cacheNotice = reason)
+            }
+            val allCached = db.mandiCacheDao().getAll()
+            val pooledItems = allCached
+                .flatMap { entry ->
+                    try {
+                        gson.fromJson(entry.payloadJson, MandiPriceResponseDto::class.java).items
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                .distinctBy { "${it.commodity}|${it.variety.orEmpty()}|${it.marketName}|${it.priceDate}" }
+                .filter { item ->
+                    val cOk = commodity.isNullOrBlank() || item.commodity.contains(commodity, ignoreCase = true)
+                    val sOk = state.isNullOrBlank() || item.state.contains(state, ignoreCase = true)
+                    val mOk = market.isNullOrBlank() || item.marketName.contains(market, ignoreCase = true) ||
+                        item.district.contains(market, ignoreCase = true)
+                    cOk && sOk && mOk
+                }
+                .map {
+                    it.copy(
+                        isLive = false,
+                        sourceStatus = if (it.isDemo) "DEMO" else "CACHED"
+                    )
+                }
+            if (pooledItems.isNotEmpty()) {
+                val latestSaved = allCached.maxOf { it.savedAtEpochMs }
+                val hasNonDemo = pooledItems.any { !it.isDemo }
+                val synthesized = MandiPriceResponseDto(
+                    items = pooledItems,
+                    isLive = false,
+                    isDemo = !hasNonDemo,
+                    status = if (hasNonDemo) "CACHED" else "DEMO",
+                    dataSource = "Offline Room Cache (${pooledItems.first().dataSource})",
+                    notice = "Showing ${pooledItems.size} cached record(s) from offline storage.",
+                    lastUpdated = pooledItems.first().priceDate,
+                    total = pooledItems.size
+                )
+                DataOutcome.Success(synthesized, fromCache = true, cachedAtEpochMs = latestSaved, cacheNotice = reason)
             } else {
                 DataOutcome.Failure(reason)
             }
@@ -767,14 +899,50 @@ class MandiRepository(
     ): DataOutcome<MandiCompareResponseDto> {
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure(authGateway.lastAuthFailure ?: classifyThrowable(null, connectivityObserver, prefsStore))
+                throw IllegalStateException(authGateway.lastAuthFailure ?: "Offline")
             }
             val res = withExponentialBackoff {
                 apiProvider.service().compareMandiPrices(commodity = commodity, state = state?.takeIf { it.isNotBlank() })
             }
             DataOutcome.Success(res)
         } catch (e: Exception) {
-            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
+            val allCached = db.mandiCacheDao().getAll()
+            val matching = allCached
+                .flatMap { entry ->
+                    try {
+                        gson.fromJson(entry.payloadJson, MandiPriceResponseDto::class.java).items
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                .distinctBy { "${it.commodity}|${it.variety.orEmpty()}|${it.marketName}|${it.priceDate}" }
+                .filter { item ->
+                    item.commodity.contains(commodity, ignoreCase = true) &&
+                        (state.isNullOrBlank() || item.state.contains(state, ignoreCase = true))
+                }
+                .sortedByDescending { it.modalPriceInr }
+            if (matching.isNotEmpty()) {
+                val high = matching.first()
+                val low = matching.last()
+                DataOutcome.Success(
+                    MandiCompareResponseDto(
+                        commodity = commodity,
+                        state = state,
+                        status = "CACHED",
+                        dataSource = "Offline Cached Mandi Records",
+                        notice = "Offline comparison using ${matching.size} previously cached record(s).",
+                        highestModalMarket = high.marketName,
+                        highestModalPriceInr = high.modalPriceInr,
+                        lowestModalPriceInr = low.modalPriceInr,
+                        priceSpreadInr = (high.modalPriceInr - low.modalPriceInr).coerceAtLeast(0.0),
+                        markets = matching.take(10),
+                        lastUpdated = high.priceDate
+                    ),
+                    fromCache = true
+                )
+            } else {
+                DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
+            }
         }
     }
 }
@@ -871,12 +1039,14 @@ class IrrigationRepository(
     private val apiProvider: ApiClientProvider,
     private val authGateway: AuthGateway,
     private val connectivityObserver: ConnectivityObserver? = null,
-    private val prefsStore: UserPreferencesStore? = null
+    private val prefsStore: UserPreferencesStore? = null,
+    private val db: AgriDatabase? = null,
+    private val gson: Gson = Gson()
 ) {
     suspend fun getAdvice(request: IrrigationAdviceRequestDto): DataOutcome<IrrigationAdviceResponseDto> {
         return try {
             if (!authGateway.ensureAuthenticated()) {
-                return DataOutcome.Failure(
+                throw IllegalStateException(
                     authGateway.lastAuthFailure
                         ?: classifyThrowable(null, connectivityObserver, prefsStore)
                 )
@@ -884,7 +1054,19 @@ class IrrigationRepository(
             val resp = apiProvider.service().adviseIrrigation(request)
             DataOutcome.Success(resp)
         } catch (e: Exception) {
-            DataOutcome.Failure(classifyThrowable(e, connectivityObserver, prefsStore))
+            val cachedWeather = db?.weatherCacheDao()?.getLatest()?.let { entity ->
+                try {
+                    gson.fromJson(entity.payloadJson, WeatherResponseDto::class.java)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val offlineAdvice = OfflineAgronomyEngine.calculateIrrigationOffline(request, cachedWeather)
+            DataOutcome.Success(
+                offlineAdvice,
+                fromCache = true,
+                cacheNotice = "Server unreachable — showing offline soil/stage estimation${if (cachedWeather != null) " using cached weather" else ""}."
+            )
         }
     }
 }
@@ -958,7 +1140,19 @@ class KnowledgeRepository(
                 }
                 DataOutcome.Success(mapped, fromCache = true, cacheNotice = reason)
             } else {
-                DataOutcome.Failure(reason)
+                val baseline = OfflineAgronomyEngine.bundledKnowledgeBaseline(languageCode).filter { art ->
+                    (category == null || category == "all" || art.category == category) &&
+                        (query.isNullOrBlank() || art.title.contains(query, ignoreCase = true) || art.summary.contains(query, ignoreCase = true))
+                }
+                if (baseline.isNotEmpty()) {
+                    DataOutcome.Success(
+                        baseline,
+                        fromCache = true,
+                        cacheNotice = "Offline baseline ICAR references ($reason)"
+                    )
+                } else {
+                    DataOutcome.Failure(reason)
+                }
             }
         }
     }
@@ -1012,7 +1206,19 @@ class SchemesRepository(
                 }
                 DataOutcome.Success(mapped, fromCache = true, cacheNotice = reason)
             } else {
-                DataOutcome.Failure(reason)
+                val baseline = OfflineAgronomyEngine.bundledSchemesBaseline().filter { s ->
+                    (category == null || category == "all" || s.category.contains(category, ignoreCase = true)) &&
+                        (query.isNullOrBlank() || s.name.contains(query, ignoreCase = true) || s.shortName.contains(query, ignoreCase = true))
+                }
+                if (baseline.isNotEmpty()) {
+                    DataOutcome.Success(
+                        baseline,
+                        fromCache = true,
+                        cacheNotice = "Offline bundled scheme summaries ($reason)"
+                    )
+                } else {
+                    DataOutcome.Failure(reason)
+                }
             }
         }
     }

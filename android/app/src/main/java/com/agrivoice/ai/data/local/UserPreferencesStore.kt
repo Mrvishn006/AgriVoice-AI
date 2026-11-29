@@ -206,8 +206,21 @@ class UserPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun ensureGuestPhoneNumber(): String {
+        val current = getSnapshot().phoneNumber.trim()
+        if (current.length >= 8) return current
+        val generated = "9000${(100000..999999).random()}"
+        context.dataStore.edit { it[Keys.PHONE_NUMBER] = generated }
+        return generated
+    }
+
     suspend fun setBackendBaseUrl(url: String) {
-        val normalized = if (url.endsWith("/")) url else "$url/"
+        val trimmed = url.trim()
+        val withScheme = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) trimmed else "http://$trimmed"
+        val normalized = if (withScheme.endsWith("/")) withScheme else "$withScheme/"
         context.dataStore.edit { it[Keys.BACKEND_BASE_URL] = normalized }
     }
 

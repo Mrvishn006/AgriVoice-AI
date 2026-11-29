@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WaterDrop
@@ -51,6 +52,7 @@ import com.agrivoice.ai.ui.theme.AgriGreenPrimary
 import com.agrivoice.ai.ui.theme.AgriGreenSoft
 import com.agrivoice.ai.ui.theme.HarvestAmber
 import com.agrivoice.ai.ui.theme.SkyBlueAccent
+import com.agrivoice.ai.ui.viewmodel.MandiUiState
 import com.agrivoice.ai.ui.viewmodel.WeatherUiState
 
 @Composable
@@ -64,7 +66,9 @@ fun HomeDashboardScreen(
     pendingSyncCount: Int,
     alerts: List<AlertCacheEntity>,
     weatherState: WeatherUiState,
+    mandiState: MandiUiState = MandiUiState(),
     onRefreshWeather: () -> Unit,
+    onRefreshMandi: () -> Unit = {},
     onSyncNow: () -> Unit,
     onMarkAlertRead: (Long) -> Unit,
     onOpenVoiceAssistant: () -> Unit,
@@ -87,11 +91,23 @@ fun HomeDashboardScreen(
         }
     }
 
+    LaunchedEffect(primaryCrop) {
+        if (mandiState.data == null && !mandiState.isLoading) {
+            onRefreshMandi()
+        }
+    }
+
     Scaffold(
         topBar = {
             AgriTopBar(
                 title = strings.appName,
                 actions = {
+                    IconButton(onClick = {
+                        onRefreshWeather()
+                        onRefreshMandi()
+                    }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Dashboard", tint = Color.White)
+                    }
                     IconButton(onClick = onOpenDiagnostics) {
                         Icon(Icons.Default.MonitorHeart, contentDescription = "Diagnostics", tint = Color.White)
                     }
@@ -217,6 +233,49 @@ fun HomeDashboardScreen(
                     }
                     TextButton(onClick = onOpenWeather) {
                         Text("Details")
+                    }
+                }
+            }
+
+            // Mandi Summary Card
+            AgriSectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Storefront, contentDescription = null, tint = HarvestAmber)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = strings.mandiPricesTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val topMandi = mandiState.data?.items?.firstOrNull()
+                            if (topMandi != null) {
+                                Text(
+                                    text = "${topMandi.commodity} (${topMandi.marketName}): ₹${topMandi.modalPriceInr.toInt()}/${topMandi.unit}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "${if (mandiState.fromCache) "Cached" else topMandi.sourceStatus} • ${topMandi.priceDate}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (mandiState.fromCache || topMandi.isDemo) HarvestAmber else AgriGreenMedium
+                                )
+                            } else if (mandiState.isLoading) {
+                                Text("Checking mandi feed...", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text(
+                                    text = mandiState.errorMessage ?: "Tap Prices to view official AGMARKNET rates",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                    TextButton(onClick = onOpenMandi) {
+                        Text("Prices")
                     }
                 }
             }

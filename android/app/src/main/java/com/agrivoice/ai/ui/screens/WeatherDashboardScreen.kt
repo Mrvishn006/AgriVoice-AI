@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +76,7 @@ fun WeatherDashboardScreen(
 ) {
     val context = LocalContext.current
     val strings = LocalizedStrings.forLanguage(languageCode)
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var localDeniedMsg by remember { mutableStateOf<String?>(null) }
 
     val locationLauncher = rememberLauncherForActivityResult(

@@ -89,3 +89,14 @@ data class PendingSyncEntity(
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val retryCount: Int = 0
 )
+
+@Entity(tableName = "crop_analysis_cache")
+data class CropAnalysisCacheEntity(
+    @PrimaryKey val analysisId: Long,
+    val cropType: String?,
+    val confidenceLevel: String,
+    val confidenceScore: Float,
+    val providerUsed: String,
+    val payloadJson: String,
+    val savedAtEpochMs: Long = System.currentTimeMillis()
+)

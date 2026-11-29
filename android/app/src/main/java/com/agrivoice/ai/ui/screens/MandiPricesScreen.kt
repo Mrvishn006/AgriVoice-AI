@@ -39,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,9 +80,9 @@ fun MandiPricesScreen(
     val langSpec = LanguageRegistry.findByCode(languageCode)
     val listenState by voiceInputManager.state.collectAsState()
 
-    var commodity by remember { mutableStateOf("") }
-    var selectedState by remember { mutableStateOf("") }
-    var market by remember { mutableStateOf("") }
+    var commodity by rememberSaveable { mutableStateOf("") }
+    var selectedState by rememberSaveable { mutableStateOf("") }
+    var market by rememberSaveable { mutableStateOf("") }
     var voicePromptMsg by remember { mutableStateOf<String?>(null) }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

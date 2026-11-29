@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import time
+import uuid
 
 import httpx
 from fastapi import FastAPI, Request, status
@@ -98,26 +99,45 @@ def reset_rate_limiter() -> None:
 
 @app.middleware("http")
 async def sliding_window_rate_limit(request: Request, call_next):
-    if not request.url.path.startswith("/api/v1/"):
-        return await call_next(request)
-    limit = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "180"))
-    if limit <= 0:
-        return await call_next(request)
-    client_ip = request.client.host if request.client else "unknown"
-    now = time.monotonic()
-    bucket = _rate_buckets[client_ip]
-    cutoff = now - 60.0
-    while bucket and bucket[0] < cutoff:
-        bucket.popleft()
-    if len(bucket) >= limit:
-        retry_after = max(1, int(60 - (now - bucket[0])))
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            headers={"Retry-After": str(retry_after)},
-            content={"detail": "Too many requests. Please retry shortly."},
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    start_ts = time.perf_counter()
+    if request.url.path.startswith("/api/v1/"):
+        limit = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "180"))
+        if limit > 0:
+            client_ip = request.client.host if request.client else "unknown"
+            now = time.monotonic()
+            bucket = _rate_buckets[client_ip]
+            cutoff = now - 60.0
+            while bucket and bucket[0] < cutoff:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                retry_after = max(1, int(60 - (now - bucket[0])))
+                elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+                logger.warning(
+                    "req_id=%s method=%s path=%s status=429 ms=%.2f error_category=rate_limited",
+                    req_id, request.method, request.url.path, elapsed_ms,
+                )
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    headers={"Retry-After": str(retry_after), "X-Request-ID": req_id},
+                    content={"detail": "Too many requests. Please retry shortly."},
+                )
+            bucket.append(now)
+
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+    response.headers["X-Request-ID"] = req_id
+    if not request.url.path.startswith("/docs") and not request.url.path.startswith("/openapi"):
+        logger.info(
+            "req_id=%s method=%s path=%s status=%s ms=%.2f db=%s",
+            req_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            "mysql" if settings.is_mysql else "sqlite",
         )
-    bucket.append(now)
-    return await call_next(request)
+    return response
 
 app.include_router(api_router)
 
@@ -166,7 +186,7 @@ async def readiness_check():
 
     weather_status = "unreachable"
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=3.0) as client:
             r = await client.get(
                 "https://api.open-meteo.com/v1/forecast",
                 params={"latitude": 20.59, "longitude": 78.96, "current": "temperature_2m"},

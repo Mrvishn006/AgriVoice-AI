@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,6 +54,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +78,9 @@ import com.agrivoice.ai.ui.viewmodel.CropDoctorUiState
 import com.agrivoice.ai.voice.VoiceInputManager
 import com.agrivoice.ai.voice.VoiceListenState
 import com.agrivoice.ai.voice.VoiceOutputManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
@@ -83,7 +90,11 @@ private fun copyAndCompressToTempFile(context: Context, uri: Uri): File? {
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(rawFile).use { output -> input.copyTo(output) }
         }
-        compressImageFile(context, rawFile) ?: rawFile
+        val compressed = compressImageFile(context, rawFile)
+        if (compressed != null && compressed.absolutePath != rawFile.absolutePath) {
+            rawFile.delete()
+        }
+        compressed ?: rawFile
     } catch (e: Exception) {
         Log.w("CropDoctorScreen", "Failed to copy selected image URI", e)
         null
@@ -102,11 +113,36 @@ private fun compressImageFile(context: Context, sourceFile: File, maxDim: Int = 
         }
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
         val decoded = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return sourceFile
+
+        val orientation = try {
+            ExifInterface(sourceFile.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        }
+        val oriented = if (!matrix.isIdentity) {
+            val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (rotated != decoded) decoded.recycle()
+            rotated
+        } else {
+            decoded
+        }
+
         val outFile = File(context.cacheDir, "crop_upload_${System.currentTimeMillis()}.jpg")
         FileOutputStream(outFile).use { out ->
-            decoded.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            oriented.compress(Bitmap.CompressFormat.JPEG, 82, out)
         }
-        decoded.recycle()
+        oriented.recycle()
         outFile
     } catch (e: Exception) {
         Log.w("CropDoctorScreen", "Image compression skipped; using original file", e)
@@ -145,17 +181,22 @@ fun CropDoctorScreen(
     val listenState by voiceInputManager.state.collectAsState()
     val isSpeaking by voiceOutputManager.isSpeaking.collectAsState()
 
+    val ioScope = rememberCoroutineScope()
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFile by remember { mutableStateOf<File?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
-    var consultText by remember { mutableStateOf("") }
+    var consultText by rememberSaveable { mutableStateOf("") }
     var lastSpokenConsultKey by remember { mutableStateOf<String?>(null) }
 
-    var cropType by remember(defaultCrop) { mutableStateOf(defaultCrop) }
-    var cropAge by remember { mutableStateOf("") }
-    var symptoms by remember { mutableStateOf("") }
-    var affectedArea by remember { mutableStateOf("") }
+    val initialCropFilter = remember(defaultCrop) {
+        val visualCrops = listOf("tomato", "potato", "maize", "corn", "chilli", "paddy", "rice", "pepper", "soy", "apple", "grape", "peach", "cherry", "strawberry", "blueberry", "raspberry", "squash")
+        if (visualCrops.any { defaultCrop.contains(it, ignoreCase = true) }) defaultCrop else ""
+    }
+    var cropType by rememberSaveable { mutableStateOf(initialCropFilter) }
+    var cropAge by rememberSaveable { mutableStateOf("") }
+    var symptoms by rememberSaveable { mutableStateOf("") }
+    var affectedArea by rememberSaveable { mutableStateOf("") }
 
     val consultMicPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -202,18 +243,30 @@ fun CropDoctorScreen(
     ) { uri ->
         if (uri != null) {
             selectedUri = uri
-            selectedFile = copyAndCompressToTempFile(context, uri)
             onClearResult()
+            ioScope.launch {
+                val prepared = withContext(Dispatchers.IO) { copyAndCompressToTempFile(context, uri) }
+                selectedFile = prepared
+            }
         }
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success && pendingCameraUri != null && pendingCameraFile != null) {
-            selectedUri = pendingCameraUri
-            selectedFile = compressImageFile(context, pendingCameraFile!!)
+        val camUri = pendingCameraUri
+        val camFile = pendingCameraFile
+        if (success && camUri != null && camFile != null) {
+            selectedUri = camUri
             onClearResult()
+            ioScope.launch {
+                val prepared = withContext(Dispatchers.IO) {
+                    val out = compressImageFile(context, camFile)
+                    if (out != null && out.absolutePath != camFile.absolutePath) camFile.delete()
+                    out ?: camFile
+                }
+                selectedFile = prepared
+            }
         }
     }
 

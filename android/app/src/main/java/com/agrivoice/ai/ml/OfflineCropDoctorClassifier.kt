@@ -6,6 +6,8 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.util.Log
 import com.agrivoice.ai.data.remote.CropDoctorCandidateDto
 import com.agrivoice.ai.data.remote.CropDoctorResponseDto
@@ -21,6 +23,14 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+
+data class OfflineModelStatus(
+    val modelLoaded: Boolean,
+    val numClasses: Int,
+    val version: String,
+    val lastInferenceMs: Double?,
+    val loadError: String?
+)
 
 private data class LabelClassSpec(
     @SerializedName("index") val index: Int,
@@ -52,6 +62,7 @@ private data class RegistryDiseaseAsset(
 
 interface OfflineCropDoctorGateway {
     fun isModelAvailable(): Boolean
+    fun getStatus(): OfflineModelStatus = OfflineModelStatus(false, 0, "unavailable", null, null)
     fun classifyOffline(
         imageFile: File,
         cropType: String?,
@@ -72,6 +83,10 @@ class OfflineCropDoctorClassifier(
     private var ortEnv: OrtEnvironment? = null
     private var ortSession: OrtSession? = null
     private var initialized = false
+    @Volatile
+    private var loadError: String? = null
+    @Volatile
+    private var lastInferenceMs: Double? = null
 
     @Synchronized
     private fun ensureInitialized() {
@@ -81,6 +96,7 @@ class OfflineCropDoctorClassifier(
             val labelsJson = context.assets.open("crop_doctor_labels.json").bufferedReader().use { it.readText() }
             labelMap = gson.fromJson(labelsJson, LabelMapAsset::class.java)
         } catch (e: Exception) {
+            loadError = "crop_doctor_labels.json missing: ${e.message}"
             Log.w("OfflineCropDoctor", "crop_doctor_labels.json unavailable in assets", e)
         }
 
@@ -100,6 +116,7 @@ class OfflineCropDoctorClassifier(
             ortEnv = env
             ortSession = env.createSession(modelBytes, opts)
         } catch (e: Exception) {
+            loadError = "crop_doctor_model.onnx load error: ${e.message}"
             Log.w("OfflineCropDoctor", "crop_doctor_model.onnx unavailable; offline heuristic triage active", e)
             ortSession = null
         }
@@ -108,6 +125,17 @@ class OfflineCropDoctorClassifier(
     override fun isModelAvailable(): Boolean {
         ensureInitialized()
         return ortSession != null && (labelMap?.classes?.isNotEmpty() == true)
+    }
+
+    override fun getStatus(): OfflineModelStatus {
+        ensureInitialized()
+        return OfflineModelStatus(
+            modelLoaded = ortSession != null,
+            numClasses = labelMap?.classes?.size ?: 0,
+            version = labelMap?.version ?: "unavailable",
+            lastInferenceMs = lastInferenceMs,
+            loadError = loadError
+        )
     }
 
     override fun classifyOffline(
@@ -125,7 +153,7 @@ class OfflineCropDoctorClassifier(
             else -> "Important Notice: Preliminary offline AI triage only, NOT a confirmed lab diagnosis. Consult your local KVK before spraying pesticides."
         }
 
-        val bitmap = BitmapFactory.decodeFile(imageFile.absolutePath)
+        val bitmap = decodeOrientedSampledBitmap(imageFile, maxDim = 512)
             ?: return offlineFallbackResponse(cropType, cropAgeDays, symptoms, languageCode, disclaimer, nowIso, "Could not decode image file.", false)
 
         val qualityNote = assessBitmapQuality(bitmap)
@@ -153,12 +181,16 @@ class OfflineCropDoctorClassifier(
         val inputBuffer = bitmapToNormalizedNchw(scaled)
         scaled.recycle()
 
+        val t0 = System.nanoTime()
         val logits: FloatArray = OnnxTensor.createTensor(env, inputBuffer, longArrayOf(1, 3, 224, 224)).use { tensor ->
             val inputName = sess.inputNames.first()
             sess.run(mapOf(inputName to tensor)).use { results ->
-                val out = results[0].value as Array<FloatArray>
-                out[0]
+                extractLogitsSafely(results)
             }
+        }
+        lastInferenceMs = ((System.nanoTime() - t0) / 1_000_000.0)
+        if (logits.size != map.classes.size) {
+            return offlineFallbackResponse(cropType, cropAgeDays, symptoms, languageCode, disclaimer, nowIso, qualityNote.message, false)
         }
 
         val probs = softmax(logits, map.temperature)
@@ -362,26 +394,73 @@ class OfflineCropDoctorClassifier(
         return BitmapQuality(meanLuma, gPct, yPct, msg)
     }
 
+    private fun decodeOrientedSampledBitmap(file: File, maxDim: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+
+            val matrix = Matrix()
+            val orientation = try {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } catch (_: Exception) {
+                ExifInterface.ORIENTATION_NORMAL
+            }
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            }
+            if (!matrix.isIdentity) {
+                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (rotated != decoded) decoded.recycle()
+                rotated
+            } else {
+                decoded
+            }
+        } catch (e: Throwable) {
+            Log.w("OfflineCropDoctor", "Failed decoding image ${file.name}", e)
+            null
+        }
+    }
+
+    private fun extractLogitsSafely(results: OrtSession.Result): FloatArray {
+        if (results.size() == 0) return FloatArray(0)
+        val first = results[0]
+        if (first is OnnxTensor) {
+            val fb = first.floatBuffer
+            val arr = FloatArray(fb.remaining())
+            fb.get(arr)
+            return arr
+        }
+        return when (val v = first.value) {
+            is Array<*> -> (v.firstOrNull() as? FloatArray) ?: FloatArray(0)
+            is FloatArray -> v
+            else -> FloatArray(0)
+        }
+    }
+
     private fun bitmapToNormalizedNchw(bmp: Bitmap): FloatBuffer {
         val w = 224
         val h = 224
         val pixels = IntArray(w * h)
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-        val fb = FloatBuffer.allocate(3 * w * h)
-        val mean = floatArrayOf(0.485f, 0.456f, 0.406f)
-        val std = floatArrayOf(0.229f, 0.224f, 0.225f)
-        val planeSize = w * h
-        for (i in 0 until planeSize) {
-            val px = pixels[i]
-            val r = ((px shr 16) and 0xFF) / 255.0f
-            val g = ((px shr 8) and 0xFF) / 255.0f
-            val b = (px and 0xFF) / 255.0f
-            fb.put(i, (r - mean[0]) / std[0])
-            fb.put(planeSize + i, (g - mean[1]) / std[1])
-            fb.put(2 * planeSize + i, (b - mean[2]) / std[2])
-        }
-        fb.rewind()
-        return fb
+        return argbPixelsToNormalizedNchw(pixels, w, h)
     }
 
     private fun softmax(logits: FloatArray, temperature: Double): DoubleArray {
@@ -397,6 +476,26 @@ class OfflineCropDoctorClassifier(
         val safeSum = max(1e-12, sum)
         for (i in scaled.indices) scaled[i] /= safeSum
         return scaled
+    }
+
+    companion object {
+        fun argbPixelsToNormalizedNchw(pixels: IntArray, w: Int = 224, h: Int = 224): FloatBuffer {
+            val fb = FloatBuffer.allocate(3 * w * h)
+            val mean = floatArrayOf(0.485f, 0.456f, 0.406f)
+            val std = floatArrayOf(0.229f, 0.224f, 0.225f)
+            val planeSize = w * h
+            for (i in 0 until planeSize) {
+                val px = pixels[i]
+                val r = ((px shr 16) and 0xFF) / 255.0f
+                val g = ((px shr 8) and 0xFF) / 255.0f
+                val b = (px and 0xFF) / 255.0f
+                fb.put(i, (r - mean[0]) / std[0])
+                fb.put(planeSize + i, (g - mean[1]) / std[1])
+                fb.put(2 * planeSize + i, (b - mean[2]) / std[2])
+            }
+            fb.rewind()
+            return fb
+        }
     }
 }
 

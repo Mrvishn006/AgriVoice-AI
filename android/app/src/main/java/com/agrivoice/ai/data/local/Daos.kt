@@ -35,6 +35,9 @@ interface MandiCacheDao {
     @Query("SELECT * FROM mandi_cache WHERE filterKey = :filterKey")
     suspend fun getByKey(filterKey: String): MandiCacheEntity?
 
+    @Query("SELECT * FROM mandi_cache ORDER BY savedAtEpochMs DESC")
+    suspend fun getAll(): List<MandiCacheEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(cache: MandiCacheEntity)
 }
@@ -102,5 +105,23 @@ interface PendingSyncDao {
     suspend fun incrementRetry(id: Long)
 
     @Query("DELETE FROM pending_sync_actions")
+    suspend fun clearAll()
+}
+
+@Dao
+interface CropAnalysisCacheDao {
+    @Query("SELECT * FROM crop_analysis_cache ORDER BY savedAtEpochMs DESC LIMIT :limit")
+    suspend fun getRecent(limit: Int = 20): List<CropAnalysisCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: CropAnalysisCacheEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<CropAnalysisCacheEntity>)
+
+    @Query("DELETE FROM crop_analysis_cache WHERE analysisId = :analysisId")
+    suspend fun deleteById(analysisId: Long)
+
+    @Query("DELETE FROM crop_analysis_cache")
     suspend fun clearAll()
 }

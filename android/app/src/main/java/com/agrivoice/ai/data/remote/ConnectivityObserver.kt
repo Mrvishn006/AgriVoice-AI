@@ -13,20 +13,26 @@ import kotlinx.coroutines.flow.asStateFlow
 class ConnectivityObserver(context: Context) {
 
     private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val _hasNetworkTransport = MutableStateFlow(checkTransportConnectivity())
+    val hasNetworkTransport: StateFlow<Boolean> = _hasNetworkTransport.asStateFlow()
+
     private val _isOnline = MutableStateFlow(checkCurrentConnectivity())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _isOnline.value = true
+            refreshState()
         }
 
         override fun onLost(network: Network) {
-            _isOnline.value = checkCurrentConnectivity()
+            refreshState()
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            _isOnline.value = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            _hasNetworkTransport.value = hasInternet
+            _isOnline.value = hasInternet && validated
         }
     }
 
@@ -41,10 +47,23 @@ class ConnectivityObserver(context: Context) {
         }
     }
 
-    private fun checkCurrentConnectivity(): Boolean {
-        val manager = cm ?: return true
+    fun refreshState() {
+        _hasNetworkTransport.value = checkTransportConnectivity()
+        _isOnline.value = checkCurrentConnectivity()
+    }
+
+    private fun checkTransportConnectivity(): Boolean {
+        val manager = cm ?: return false
         val active = manager.activeNetwork ?: return false
         val caps = manager.getNetworkCapabilities(active) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun checkCurrentConnectivity(): Boolean {
+        val manager = cm ?: return false
+        val active = manager.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 }

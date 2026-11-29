@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SchemeCacheEntity::class,
         CropCacheEntity::class,
         AlertCacheEntity::class,
-        PendingSyncEntity::class
+        PendingSyncEntity::class,
+        CropAnalysisCacheEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AgriDatabase : RoomDatabase() {
@@ -30,6 +31,7 @@ abstract class AgriDatabase : RoomDatabase() {
     abstract fun cropCacheDao(): CropCacheDao
     abstract fun alertCacheDao(): AlertCacheDao
     abstract fun pendingSyncDao(): PendingSyncDao
+    abstract fun cropAnalysisCacheDao(): CropAnalysisCacheDao
 
     companion object {
         @Volatile
@@ -90,6 +92,25 @@ abstract class AgriDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `crop_analysis_cache` (
+                        `analysisId` INTEGER NOT NULL,
+                        `cropType` TEXT,
+                        `confidenceLevel` TEXT NOT NULL,
+                        `confidenceScore` REAL NOT NULL,
+                        `providerUsed` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `savedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`analysisId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AgriDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -97,7 +118,7 @@ abstract class AgriDatabase : RoomDatabase() {
                     AgriDatabase::class.java,
                     "agrivoice_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -294,6 +294,8 @@ def test_mandi_live_agmarknet_parsing_and_auth_error_handling(client, auth_heade
             return False
 
         async def get(self, url, params=None):
+            from app.services.mandi.validator import today_ist_date
+
             if mode["status"] == 403:
                 return _MockResponse(403, {"message": "Invalid key"})
             return _MockResponse(
@@ -309,7 +311,7 @@ def test_mandi_live_agmarknet_parsing_and_auth_error_handling(client, auth_heade
                             "min_price": "6,800",
                             "max_price": "7450",
                             "modal_price": "7150",
-                            "arrival_date": "27/11/2026",
+                            "arrival_date": today_ist_date().strftime("%d/%m/%Y"),
                         },
                         {
                             "commodity": "BrokenRow",

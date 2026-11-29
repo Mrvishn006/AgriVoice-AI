@@ -174,6 +174,18 @@ fun DiagnosticsScreen(
                         value = "${s.recentFailureCount} non-PII diagnostic event(s) stored locally",
                         health = if (s.recentFailureCount == 0) DiagHealth.OK else DiagHealth.WARN
                     )
+                    DiagRow(
+                        label = "13. On-Device ONNX Model",
+                        value = s.onnxModelStatus,
+                        health = if (s.onnxModelStatus.startsWith("Ready")) DiagHealth.OK else DiagHealth.WARN
+                    )
+                    if (s.permissionsSummary.isNotBlank()) {
+                        DiagRow(
+                            label = "14. Device Permissions",
+                            value = s.permissionsSummary,
+                            health = DiagHealth.OK
+                        )
+                    }
                 }
             }
 

@@ -110,7 +110,7 @@ AgriVoice-AI/
 ├── android/                     # Native Android Studio Gradle project (minSdk 24, targetSdk 34)
 │   ├── app/src/main/assets/     # Bundled MobileNetV3-Small ONNX model, labels & ICAR registry
 │   ├── app/src/main/            # Kotlin source, Compose screens, ViewModels, Room, Retrofit, Voice, ONNX ML
-│   ├── app/src/test/            # 23 JVM unit tests across 8 suites
+│   ├── app/src/test/            # 28 JVM unit tests across 9 suites
 │   └── app/src/androidTest/     # Instrumentation smoke test (MainActivitySmokeTest)
 ├── backend/                     # Python FastAPI REST backend
 │   ├── app/                     # Routers (/api/v1/*), Mandi adapters, services, SQLAlchemy models, migrations
@@ -201,12 +201,13 @@ Never commit `.env` files, API keys, or `.jks`/`.keystore` files.
 | **Backend Integration + Restart Persistence (Real MySQL `8.0.46`)** | `mysqld.exe 8.0.46`, `schema.sql` 12 tables, `pytest -v`, Uvicorn restart test | **PASSED** (`36 passed`; registration, profile & Telugu history persisted across process restart; delete verified `0` rows remaining) |
 | **Zero-Key Live Public APIs (AGMARKNET + Open-Meteo)** | FastAPI `TestClient` -> `data.gov.in` public resource `9ef84268-...`, Open-Meteo | **PASSED** (`200 OK` live Cotton & Paddy comparison `LIVE OFFICIAL DATA`, live `26.7°C` Weather, `/crop-doctor/health` `local_onnx_ready=true`) |
 | **ML Evaluation (Held-Out Field Test Set)** | `evaluate_model.py` on `329` unseen images (`plantdoc`, `chilli_leaf`, `rice_leaf`) | **VERIFIED** (`63.53%` Top-1 Accuracy, `58.99%` Macro-F1, `85.00%` Chilli subset, `13.41 ms` CPU latency, `3/3` OOD dark/blank rejection) |
-| **Android Lint (`lintDebug`, `lintVitalRelease`)** | Gradle `8.9`, JDK `21` | **PASSED** (`BUILD SUCCESSFUL`, `lint-results-debug.xml`: `0` errors, `67` warnings) |
-| **Android JVM Unit Tests** | `testDebugUnitTest` across 8 test suites | **PASSED** (`23 passed, 0 failed, 0 skipped`) |
+| **Android Lint (`lintDebug`, `lintVitalRelease`)** | Gradle `8.9`, JDK `21` | **PASSED** (`BUILD SUCCESSFUL`, `lint-results-debug.xml`: `0` errors, `69` warnings) |
+| **Android JVM Unit Tests** | `testDebugUnitTest` across 9 test suites | **PASSED** (`28 passed, 0 failed, 0 skipped`) |
+| **ONNX Android vs Backend Parity** | `crop_doctor_model.onnx` vs `crop_doctor_mobilenetv3.onnx` (`real_e2e_verify.py`) | **PASSED** (`3/3` samples across `chilli_leaf`, `rice_leaf`, `plantdoc`; `max_logit_diff=0.0`) |
 | **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`assembleRelease` blocks placeholder/missing `AGRIVOICE_PROD_BASE_URL` unless explicitly opted into local signing verification; `apksigner verify` & `jarsigner -verify` clean; bundles `crop_doctor_model.onnx` + `onnxruntime-android`) |
 | **Physical Device / Emulator UI Tests** | `MainActivitySmokeTest`, GPS, Mic STT, Speaker TTS, CameraX, Airplane-Mode Sync | **NOT EXECUTED** (`adb devices` = 0, no AVD images installed locally; see [`REAL_DEVICE_TESTING_CHECKLIST.md`](docs/reports/REAL_DEVICE_TESTING_CHECKLIST.md)) |
 
-Detailed test logs and checklists live under [`docs/reports/`](docs/reports/).
+Detailed audit findings, verification outputs, APK/AAB SHA-256 checksums, and checklists live in [docs/APP_FAILURE_AUDIT.md](docs/APP_FAILURE_AUDIT.md), [docs/REAL_WORLD_VERIFICATION_REPORT.md](docs/REAL_WORLD_VERIFICATION_REPORT.md), and [`docs/reports/`](docs/reports/).
 
 ---
 

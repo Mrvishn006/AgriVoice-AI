@@ -140,6 +140,7 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
 
         composable(Screen.Home.route) {
             val weatherState by weatherVm.uiState.collectAsState()
+            val mandiState by mandiVm.uiState.collectAsState()
             HomeDashboardScreen(
                 languageCode = prefs.preferredLanguage,
                 farmerName = prefs.fullName,
@@ -150,6 +151,7 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                 pendingSyncCount = pendingSyncCount,
                 alerts = alerts,
                 weatherState = weatherState,
+                mandiState = mandiState,
                 onRefreshWeather = {
                     val lat = prefs.latitude
                     val lon = prefs.longitude
@@ -160,6 +162,13 @@ fun AgriNavGraph(app: AgriVoiceApplication) {
                             mainVm.saveSelectedLocation(name, newLat, newLon)
                         }
                     }
+                },
+                onRefreshMandi = {
+                    mandiVm.loadPrices(
+                        commodity = prefs.primaryCrop.ifBlank { null },
+                        state = prefs.state.ifBlank { null },
+                        market = null
+                    )
                 },
                 onSyncNow = { mainVm.syncPendingNow() },
                 onMarkAlertRead = { mainVm.markAlertRead(it) },

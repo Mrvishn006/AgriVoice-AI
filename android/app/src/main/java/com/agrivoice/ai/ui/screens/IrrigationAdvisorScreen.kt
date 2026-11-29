@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,11 +84,11 @@ fun IrrigationAdvisorScreen(
     val langSpec = LanguageRegistry.findByCode(languageCode)
     val listenState by voiceInputManager.state.collectAsState()
 
-    var crop by remember(defaultCrop) { mutableStateOf(defaultCrop) }
-    var soil by remember(defaultSoil) { mutableStateOf(defaultSoil) }
-    var method by remember(defaultMethod) { mutableStateOf(defaultMethod) }
-    var stage by remember { mutableStateOf("Flowering / Boll Formation") }
-    var location by remember(defaultLocation) { mutableStateOf(defaultLocation) }
+    var crop by rememberSaveable { mutableStateOf(defaultCrop) }
+    var soil by rememberSaveable { mutableStateOf(defaultSoil) }
+    var method by rememberSaveable { mutableStateOf(defaultMethod) }
+    var stage by rememberSaveable { mutableStateOf("Flowering / Boll Formation") }
+    var location by rememberSaveable { mutableStateOf(defaultLocation) }
     var voiceStatusMsg by remember { mutableStateOf<String?>(null) }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

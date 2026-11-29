@@ -32,6 +32,38 @@ class ApiClientProvider(private val prefsStore: UserPreferencesStore) {
                 lower.contains("example.net") ||
                 lower.contains("api.agrivoice.example")
         }
+
+        fun normalizeAndValidateUrl(
+            rawUrl: String,
+            isDebugBuild: Boolean = BuildConfig.DEBUG
+        ): Result<String> {
+            var cleaned = rawUrl.trim()
+            if (cleaned.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Server URL cannot be empty."))
+            }
+            if (!cleaned.startsWith("http://", ignoreCase = true) &&
+                !cleaned.startsWith("https://", ignoreCase = true)
+            ) {
+                cleaned = if (isDebugBuild) "http://$cleaned" else "https://$cleaned"
+            }
+            if (!cleaned.endsWith("/")) cleaned += "/"
+
+            val parsed = try {
+                java.net.URI(cleaned)
+            } catch (_: Exception) {
+                return Result.failure(IllegalArgumentException("Invalid server URL format: $rawUrl"))
+            }
+            if (parsed.host.isNullOrBlank()) {
+                return Result.failure(IllegalArgumentException("Server URL is missing a valid host or IP address."))
+            }
+            if (!isAllowedEndpointUrl(cleaned, isDebugBuild)) {
+                return Result.failure(IllegalStateException("Release builds require an https:// backend URL."))
+            }
+            if (!isDebugBuild && isPlaceholderBackendUrl(cleaned)) {
+                return Result.failure(IllegalStateException("Placeholder backend URL ($cleaned) is not allowed in release builds."))
+            }
+            return Result.success(cleaned)
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,13 +118,7 @@ class ApiClientProvider(private val prefsStore: UserPreferencesStore) {
         val snap = prefsStore.getSnapshot()
         tokenRef.set(snap.authToken)
         val rawUrl = snap.backendBaseUrl.ifBlank { BuildConfig.DEFAULT_BASE_URL }.trim()
-        val normalized = if (rawUrl.endsWith("/")) rawUrl else "$rawUrl/"
-        if (!isAllowedEndpointUrl(normalized, BuildConfig.DEBUG)) {
-            throw IllegalStateException("Production builds require an HTTPS backend URL.")
-        }
-        if (!BuildConfig.DEBUG && isPlaceholderBackendUrl(normalized)) {
-            throw IllegalStateException("Backend URL is still set to placeholder ($normalized). Configure your deployed HTTPS server URL in Profile & Settings.")
-        }
+        val normalized = normalizeAndValidateUrl(rawUrl, BuildConfig.DEBUG).getOrElse { throw it }
         baseUrlRef.set(normalized)
 
         val existing = cachedService
