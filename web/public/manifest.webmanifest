@@ -1,0 +1,26 @@
+{
+  "name": "AgriVoice AI — Farming Companion",
+  "short_name": "AgriVoice AI",
+  "description": "Multilingual voice-first Indian farming assistant with offline ONNX Crop Doctor, AGMARKNET Mandi prices, GPS Weather, Irrigation, Knowledge & Schemes.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f7f2",
+  "theme_color": "#1b5e20",
+  "categories": ["agriculture", "utilities", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+:root {
+  --bg-app: #f4f7f2;
+  --bg-card: #ffffff;
+  --bg-muted: #e8efe5;
+  --text-primary: #142216;
+  --text-secondary: #4a5e4d;
+  --border-subtle: #d5e2d5;
+  --accent-primary: #1b5e20;
+  --accent-secondary: #2e7d32;
+  --accent-amber: #d97706;
+}
+
+.dark {
+  --bg-app: #0c140e;
+  --bg-card: #152118;
+  --bg-muted: #1f3023;
+  --text-primary: #edf5ee;
+  --text-secondary: #a4baa8;
+  --border-subtle: #283d2c;
+  --accent-primary: #4caf50;
+  --accent-secondary: #81c784;
+  --accent-amber: #fbbf24;
+}
+
+html,
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Native touch scrolling & safe bottom nav spacing */
+.safe-bottom-pad {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .safe-bottom-pad {
+    padding-bottom: 2.5rem;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+.mic-pulse {
+  animation: pulse-ring 1.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}

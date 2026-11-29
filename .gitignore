@@ -39,6 +39,16 @@ backend/ml/datasets/
 backend/ml/models/*.pt
 backend/tests/_tmp_test_data/
 
+# Web Next.js PWA build artifacts
+web/node_modules/
+web/.next/
+web/public/ort/
+web/playwright-report/
+web/test-results/
+web/.env*.local
+web/tsconfig.tsbuildinfo
+web/next-env.d.ts
+
 # Android / Gradle / IDE Build Artifacts
 android/.gradle/
 android/local.properties

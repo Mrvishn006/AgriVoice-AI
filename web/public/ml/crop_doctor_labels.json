@@ -1,0 +1,465 @@
+{
+  "version": "1.0.0",
+  "architecture": "MobileNetV3-Small (ImageNet Transfer Learning)",
+  "input_size": 224,
+  "temperature": 1.0,
+  "confidence_threshold": 0.45,
+  "margin_threshold": 0.12,
+  "classes": [
+    {
+      "index": 0,
+      "class_id": "apple_cedar_rust",
+      "crop": "Apple",
+      "disease_name": "Cedar Apple Rust",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 66,
+      "val_count": 9,
+      "test_count": 10
+    },
+    {
+      "index": 1,
+      "class_id": "apple_healthy",
+      "crop": "Apple",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 68,
+      "val_count": 9,
+      "test_count": 9
+    },
+    {
+      "index": 2,
+      "class_id": "apple_scab",
+      "crop": "Apple",
+      "disease_name": "Apple Scab",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 68,
+      "val_count": 9,
+      "test_count": 10
+    },
+    {
+      "index": 3,
+      "class_id": "blueberry_healthy",
+      "crop": "Blueberry",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 84,
+      "val_count": 12,
+      "test_count": 11
+    },
+    {
+      "index": 4,
+      "class_id": "cherry_healthy",
+      "crop": "Cherry",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 40,
+      "val_count": 5,
+      "test_count": 10
+    },
+    {
+      "index": 5,
+      "class_id": "chilli_cercospora_leaf_spot",
+      "crop": "Chilli",
+      "disease_name": "Cercospora (Frogeye) Leaf Spot",
+      "registry_id": "chilli_cercospora_leaf_spot",
+      "datasets": [
+        "chilli_leaf"
+      ],
+      "train_count": 114,
+      "val_count": 15,
+      "test_count": 23
+    },
+    {
+      "index": 6,
+      "class_id": "chilli_healthy",
+      "crop": "Chilli",
+      "disease_name": "Healthy Leaf",
+      "registry_id": "chilli_healthy",
+      "datasets": [
+        "chilli_leaf"
+      ],
+      "train_count": 52,
+      "val_count": 7,
+      "test_count": 10
+    },
+    {
+      "index": 7,
+      "class_id": "chilli_murda_mites_thrips",
+      "crop": "Chilli",
+      "disease_name": "Murda Complex / Leaf Curl (Thrips & Mites)",
+      "registry_id": "chilli_murda_mites_thrips",
+      "datasets": [
+        "chilli_leaf"
+      ],
+      "train_count": 80,
+      "val_count": 11,
+      "test_count": 16
+    },
+    {
+      "index": 8,
+      "class_id": "chilli_nutritional_stress",
+      "crop": "Chilli",
+      "disease_name": "Nutritional Deficiency / Chlorosis",
+      "registry_id": "chilli_nutritional_stress",
+      "datasets": [
+        "chilli_leaf"
+      ],
+      "train_count": 76,
+      "val_count": 10,
+      "test_count": 16
+    },
+    {
+      "index": 9,
+      "class_id": "chilli_powdery_mildew",
+      "crop": "Chilli",
+      "disease_name": "Powdery Mildew",
+      "registry_id": "chilli_powdery_mildew",
+      "datasets": [
+        "chilli_leaf"
+      ],
+      "train_count": 76,
+      "val_count": 10,
+      "test_count": 15
+    },
+    {
+      "index": 10,
+      "class_id": "grape_black_rot",
+      "crop": "Grape",
+      "disease_name": "Black Rot",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 45,
+      "val_count": 6,
+      "test_count": 8
+    },
+    {
+      "index": 11,
+      "class_id": "grape_healthy",
+      "crop": "Grape",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 47,
+      "val_count": 6,
+      "test_count": 10
+    },
+    {
+      "index": 12,
+      "class_id": "maize_common_rust",
+      "crop": "Maize (Corn)",
+      "disease_name": "Common Rust",
+      "registry_id": "maize_common_rust",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 89,
+      "val_count": 12,
+      "test_count": 10
+    },
+    {
+      "index": 13,
+      "class_id": "maize_gray_leaf_spot",
+      "crop": "Maize (Corn)",
+      "disease_name": "Gray Leaf Spot (Cercospora)",
+      "registry_id": "maize_gray_leaf_spot",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 52,
+      "val_count": 7,
+      "test_count": 3
+    },
+    {
+      "index": 14,
+      "class_id": "maize_northern_leaf_blight",
+      "crop": "Maize (Corn)",
+      "disease_name": "Northern / Turcicum Leaf Blight",
+      "registry_id": "maize_northern_leaf_blight",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 149,
+      "val_count": 21,
+      "test_count": 12
+    },
+    {
+      "index": 15,
+      "class_id": "peach_healthy",
+      "crop": "Peach",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 89,
+      "val_count": 12,
+      "test_count": 9
+    },
+    {
+      "index": 16,
+      "class_id": "pepper_bacterial_spot",
+      "crop": "Bell Pepper / Capsicum",
+      "disease_name": "Bacterial Leaf Spot",
+      "registry_id": "pepper_bacterial_spot",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 47,
+      "val_count": 7,
+      "test_count": 9
+    },
+    {
+      "index": 17,
+      "class_id": "pepper_healthy",
+      "crop": "Bell Pepper / Capsicum",
+      "disease_name": "Healthy Leaf",
+      "registry_id": "pepper_healthy",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 43,
+      "val_count": 6,
+      "test_count": 7
+    },
+    {
+      "index": 18,
+      "class_id": "potato_early_blight",
+      "crop": "Potato",
+      "disease_name": "Early Blight",
+      "registry_id": "potato_early_blight",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 91,
+      "val_count": 13,
+      "test_count": 8
+    },
+    {
+      "index": 19,
+      "class_id": "potato_late_blight",
+      "crop": "Potato",
+      "disease_name": "Late Blight",
+      "registry_id": "potato_late_blight",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 82,
+      "val_count": 11,
+      "test_count": 7
+    },
+    {
+      "index": 20,
+      "class_id": "raspberry_healthy",
+      "crop": "Raspberry",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 97,
+      "val_count": 13,
+      "test_count": 7
+    },
+    {
+      "index": 21,
+      "class_id": "rice_bacterial_leaf_blight",
+      "crop": "Paddy (Rice)",
+      "disease_name": "Bacterial Leaf Blight (BLB)",
+      "registry_id": "rice_bacterial_leaf_blight",
+      "datasets": [
+        "rice_leaf"
+      ],
+      "train_count": 30,
+      "val_count": 4,
+      "test_count": 6
+    },
+    {
+      "index": 22,
+      "class_id": "rice_brown_spot",
+      "crop": "Paddy (Rice)",
+      "disease_name": "Brown Spot",
+      "registry_id": "rice_brown_spot",
+      "datasets": [
+        "rice_leaf"
+      ],
+      "train_count": 30,
+      "val_count": 4,
+      "test_count": 6
+    },
+    {
+      "index": 23,
+      "class_id": "rice_leaf_smut",
+      "crop": "Paddy (Rice)",
+      "disease_name": "Leaf Smut",
+      "registry_id": "rice_leaf_smut",
+      "datasets": [
+        "rice_leaf"
+      ],
+      "train_count": 30,
+      "val_count": 4,
+      "test_count": 6
+    },
+    {
+      "index": 24,
+      "class_id": "soybean_leaf_health",
+      "crop": "Soybean",
+      "disease_name": "Foliage Screening",
+      "registry_id": "soybean_leaf_health",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 47,
+      "val_count": 7,
+      "test_count": 8
+    },
+    {
+      "index": 25,
+      "class_id": "squash_powdery_mildew",
+      "crop": "Squash / Gourd",
+      "disease_name": "Powdery Mildew",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 104,
+      "val_count": 14,
+      "test_count": 6
+    },
+    {
+      "index": 26,
+      "class_id": "strawberry_healthy",
+      "crop": "Strawberry",
+      "disease_name": "Healthy Leaf",
+      "registry_id": null,
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 73,
+      "val_count": 10,
+      "test_count": 8
+    },
+    {
+      "index": 27,
+      "class_id": "tomato_bacterial_spot",
+      "crop": "Tomato",
+      "disease_name": "Bacterial Leaf Spot",
+      "registry_id": "tomato_bacterial_spot",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 83,
+      "val_count": 11,
+      "test_count": 9
+    },
+    {
+      "index": 28,
+      "class_id": "tomato_early_blight",
+      "crop": "Tomato",
+      "disease_name": "Early Blight",
+      "registry_id": "tomato_early_blight",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 61,
+      "val_count": 9,
+      "test_count": 9
+    },
+    {
+      "index": 29,
+      "class_id": "tomato_healthy",
+      "crop": "Tomato",
+      "disease_name": "Healthy Leaf",
+      "registry_id": "tomato_healthy",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 47,
+      "val_count": 7,
+      "test_count": 8
+    },
+    {
+      "index": 30,
+      "class_id": "tomato_late_blight",
+      "crop": "Tomato",
+      "disease_name": "Late Blight",
+      "registry_id": "tomato_late_blight",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 80,
+      "val_count": 11,
+      "test_count": 10
+    },
+    {
+      "index": 31,
+      "class_id": "tomato_leaf_mold",
+      "crop": "Tomato",
+      "disease_name": "Leaf Mold",
+      "registry_id": "tomato_leaf_mold",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 69,
+      "val_count": 9,
+      "test_count": 6
+    },
+    {
+      "index": 32,
+      "class_id": "tomato_mosaic_virus",
+      "crop": "Tomato",
+      "disease_name": "Tomato Mosaic Virus",
+      "registry_id": "tomato_mosaic_virus",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 39,
+      "val_count": 5,
+      "test_count": 10
+    },
+    {
+      "index": 33,
+      "class_id": "tomato_septoria_leaf_spot",
+      "crop": "Tomato",
+      "disease_name": "Septoria Leaf Spot",
+      "registry_id": "tomato_septoria_leaf_spot",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 112,
+      "val_count": 15,
+      "test_count": 11
+    },
+    {
+      "index": 34,
+      "class_id": "tomato_yellow_leaf_curl_virus",
+      "crop": "Tomato",
+      "disease_name": "Tomato Yellow Leaf Curl Virus (TYLCV)",
+      "registry_id": "tomato_yellow_leaf_curl_virus",
+      "datasets": [
+        "plantdoc"
+      ],
+      "train_count": 60,
+      "val_count": 8,
+      "test_count": 6
+    }
+  ]
+}

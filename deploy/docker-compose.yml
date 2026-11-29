@@ -83,6 +83,20 @@ services:
       - ./certs:/etc/nginx/certs:ro
       - certbot_webroot:/var/www/certbot:ro
 
+  web:
+    profiles: ["web", "full"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://127.0.0.1:8000}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
 volumes:
   mysql_data:
   mysql_backups:

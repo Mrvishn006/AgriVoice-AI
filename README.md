@@ -2,7 +2,7 @@
 
 **Empowering Every Farmer Through the Power of Voice and AI.**
 
-AgriVoice AI is a multilingual, voice-first Android application paired with a Python FastAPI backend and MySQL database. It is built for Indian farmers with varying digital literacy, allowing them to ask farming questions by voice, inspect crop leaf symptoms, check GPS-grounded live weather forecasts, explore mandi market prices, plan irrigation, browse farming guides, and discover government schemes in their preferred Indian language.
+AgriVoice AI is a multilingual, voice-first **Android application and installable Progressive Web App (PWA)** paired with a Python FastAPI backend and MySQL `8.0` database. It is built for Indian farmers with varying digital literacy, allowing them to ask farming questions by voice, scan crop leaf symptoms (including offline on-device/in-browser 35-class ONNX inference), check GPS-grounded live weather forecasts, explore AGMARKNET mandi prices, plan irrigation, browse ICAR farming guides, and discover government schemes in Telugu, Hindi, English, and extensible Indian languages.
 
 ---
 
@@ -72,15 +72,16 @@ AgriVoice AI combines an offline-capable Jetpack Compose Android app with a stat
 
 | Layer | Technology |
 |---|---|
+| **Web PWA UI & State** | Next.js `15.5`, TypeScript, Tailwind CSS v4, Lucide Icons, Light & Dark Mode |
+| **Web Offline & Browser AI** | IndexedDB (`idb`), Custom Service Worker (`/sw.js`), `onnxruntime-web` WASM (35-class MobileNetV3 in-browser), Web Speech API |
 | **Android Language & UI** | Kotlin `2.0.20`, Jetpack Compose (BOM `2024.09.02`), Material 3 (Light & Dark Mode) |
 | **Android Architecture** | MVVM, Coroutines & StateFlow, Navigation Compose |
-| **Local Storage & Sync** | Room `2.6.1`, DataStore Preferences `1.1.1`, WorkManager `2.9.1` |
-| **Networking & Location** | Retrofit `2.11.0`, OkHttp `4.12.0`, Gson, Google Play Services Location `21.3.0` |
-| **Media & Voice** | CameraX `1.3.4`, Coil `2.7.0`, Android `SpeechRecognizer`, `MediaRecorder`, `TextToSpeech` |
-| **Backend API** | Python 3, FastAPI, Pydantic Settings, SQLAlchemy 2.0 ORM, Pillow |
+| **Android Local Storage & Sync** | Room `2.6.1`, DataStore Preferences `1.1.1`, WorkManager `2.9.1` |
+| **Android Networking & Media** | Retrofit `2.11.0`, OkHttp `4.12.0`, CameraX `1.3.4`, `onnxruntime-android`, `SpeechRecognizer`, `TextToSpeech` |
+| **Backend API** | Python 3, FastAPI, Pydantic Settings, SQLAlchemy 2.0 ORM, Pillow, `onnxruntime` |
 | **Database** | MySQL `8.0` (`PyMySQL`, `utf8mb4` schema) with SQLite zero-config local dev fallback |
-| **Weather & External Integrations** | Open-Meteo Forecast & Geocoding APIs (live); configurable Gemini / OpenAI / Sarvam AI, Resend SDK, `data.gov.in` Agmarknet |
-| **Deployment** | Docker, Docker Compose, Nginx TLS reverse proxy, MySQL backup & health monitor scripts |
+| **Weather & External Integrations** | Open-Meteo Forecast & Geocoding APIs (live), AGMARKNET `data.gov.in` OGD adapters; optional Gemini / OpenAI / Sarvam AI & Resend |
+| **Deployment** | Docker, Docker Compose (`deploy/Dockerfile`, `deploy/Dockerfile.web`), Nginx TLS reverse proxy, MySQL backup & health monitor scripts |
 
 ---
 
@@ -119,7 +120,12 @@ AgriVoice-AI/
 │   ├── schema.sql               # MySQL 8.0 utf8mb4 DDL (12 tables)
 │   ├── requirements.txt         # Backend Python dependencies
 │   └── .env.example             # Safe backend environment template
-├── deploy/                      # Production Docker Compose stack, Nginx TLS, backups, health monitor, FTL script
+├── web/                         # Mobile-first Next.js 15 TypeScript + Tailwind PWA
+│   ├── src/app/                 # 10 App Router screens (Home, Assistant, Crop Doctor, Mandi, Weather, Irrigation, Knowledge, Schemes, Profile, Offline)
+│   ├── src/lib/                 # IndexedDB persistence, API client, ONNX WASM engine, offline agronomy, Speech wrapper
+│   ├── public/                  # manifest.webmanifest, sw.js service worker, SVG icons, synced ONNX model
+│   └── tests/                   # Vitest unit/component tests + Playwright Chromium E2E suite
+├── deploy/                      # Production Docker Compose stack, Dockerfile.web, Nginx TLS, backups, health monitor
 ├── docs/                        # Architecture, API, config docs, screenshot guide, technical reports
 │   ├── reports/                 # Audit, compatibility, MySQL, reliability & readiness reports
 │   └── screenshots/             # Real-device screenshots directory + Samsung capture guide
@@ -161,7 +167,17 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
    ```
 3. Or run the full containerized stack (`mysql:8.0`, daily `mysql-backup`, FastAPI `backend`, `health-monitor`, `nginx`) from [`deploy/docker-compose.yml`](deploy/docker-compose.yml). See [docs/reports/PRODUCTION_DEPLOYMENT_GUIDE.md](docs/reports/PRODUCTION_DEPLOYMENT_GUIDE.md).
 
-### 4. Android Setup (Android Studio / Gradle CLI)
+### 4. Web Application Setup (Next.js PWA)
+```bash
+cd web
+cp .env.example .env.local
+npm install
+npm run dev
+```
+- Open `http://127.0.0.1:3000` (runs offline IndexedDB cache, PWA Service Worker `/sw.js`, and in-browser `onnxruntime-web` Crop Doctor automatically).
+- Run static, unit, build & live E2E checks: `npm run typecheck && npm run lint && npm run test && npm run build`. See [docs/WEB_DEPLOYMENT_GUIDE.md](docs/WEB_DEPLOYMENT_GUIDE.md) and [docs/WEB_E2E_VERIFICATION_REPORT.md](docs/WEB_E2E_VERIFICATION_REPORT.md).
+
+### 5. Android Setup (Android Studio / Gradle CLI)
 1. Open the `android/` directory in Android Studio (JDK 17 or 21, Android SDK 34).
 2. Configure the backend URL:
    - **Android Emulator (`debug` build default):** `http://10.0.2.2:8000/`
@@ -205,6 +221,8 @@ Never commit `.env` files, API keys, or `.jks`/`.keystore` files.
 | **Android JVM Unit Tests** | `testDebugUnitTest` across 9 test suites | **PASSED** (`28 passed, 0 failed, 0 skipped`) |
 | **ONNX Android vs Backend Parity** | `crop_doctor_model.onnx` vs `crop_doctor_mobilenetv3.onnx` (`real_e2e_verify.py`) | **PASSED** (`3/3` samples across `chilli_leaf`, `rice_leaf`, `plantdoc`; `max_logit_diff=0.0`) |
 | **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`assembleRelease` blocks placeholder/missing `AGRIVOICE_PROD_BASE_URL` unless explicitly opted into local signing verification; `apksigner verify` & `jarsigner -verify` clean; bundles `crop_doctor_model.onnx` + `onnxruntime-android`) |
+| **Web TypeScript + ESLint + Vitest + Next Build** | `web/` (`tsc --noEmit`, `eslint --max-warnings=0`, `vitest`, `next build`) | **PASSED** (`0` TS errors, `0` ESLint warnings, `5/5` unit/component tests, `13/13` static pages built) |
+| **Web Playwright E2E Suite** | Real Chromium (`360px`–`1920px`) vs live `uvicorn` + production `next start` | **PASSED** (`6/6` E2E tests in `28.5s`: PWA/SW, 54 viewport overflow checks, Assistant Q&A reload/clear, Browser ONNX WASM + OOD rejection, Mandi/Weather/Irrigation/Knowledge/Schemes, Dark theme, `/health/ready`, offline simulation) |
 | **Physical Device / Emulator UI Tests** | `MainActivitySmokeTest`, GPS, Mic STT, Speaker TTS, CameraX, Airplane-Mode Sync | **NOT EXECUTED** (`adb devices` = 0, no AVD images installed locally; see [`REAL_DEVICE_TESTING_CHECKLIST.md`](docs/reports/REAL_DEVICE_TESTING_CHECKLIST.md)) |
 
 Detailed audit findings, verification outputs, APK/AAB SHA-256 checksums, and checklists live in [docs/APP_FAILURE_AUDIT.md](docs/APP_FAILURE_AUDIT.md), [docs/REAL_WORLD_VERIFICATION_REPORT.md](docs/REAL_WORLD_VERIFICATION_REPORT.md), and [`docs/reports/`](docs/reports/).
