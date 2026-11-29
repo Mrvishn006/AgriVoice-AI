@@ -61,6 +61,19 @@ export function normalizeBackendUrl(rawUrl: string): string {
   return clean;
 }
 
+function resolveEffectiveBaseUrl(rawUrl: string): string {
+  const clean = normalizeBackendUrl(rawUrl);
+  if (typeof window !== "undefined" && window.location?.origin) {
+    const host = window.location.hostname;
+    const isRemoteBrowser = host !== "127.0.0.1" && host !== "localhost";
+    const pointsToLoopback = clean.includes("://127.0.0.1") || clean.includes("://localhost");
+    if (isRemoteBrowser && pointsToLoopback) {
+      return window.location.origin;
+    }
+  }
+  return clean;
+}
+
 function isBrowserOnline(): boolean {
   if (typeof navigator === "undefined") return true;
   return navigator.onLine !== false;
@@ -71,7 +84,7 @@ async function rawFetch<T>(
   options: RequestInit & { token?: string; baseUrl?: string; timeoutMs?: number } = {}
 ): Promise<T> {
   const prefs = await localDb.loadPrefs();
-  const baseUrl = normalizeBackendUrl(options.baseUrl || prefs.backendBaseUrl);
+  const baseUrl = resolveEffectiveBaseUrl(options.baseUrl || prefs.backendBaseUrl);
   const token = options.token ?? prefs.authToken;
   const timeoutMs = options.timeoutMs ?? 20_000;
 
@@ -126,7 +139,7 @@ export async function ensureAuthenticated(): Promise<UserPrefsSnapshot> {
   const prefs = await localDb.loadPrefs();
   if (prefs.authToken) return prefs;
 
-  const base = normalizeBackendUrl(prefs.backendBaseUrl);
+  const base = resolveEffectiveBaseUrl(prefs.backendBaseUrl);
   if (!isBrowserOnline() && !base.includes("127.0.0.1") && !base.includes("localhost")) {
     throw new ApiError("Offline mode — authentication deferred until connectivity returns.", 0, "offline");
   }
