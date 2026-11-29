@@ -1,11 +1,21 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from typing import Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.db.database import SessionLocal, get_db
-from app.db.models import User, UserPreference
+from app.db.models import User, UserBookmark, UserPreference, UserSearchHistory
 from app.providers.languages import get_language_spec, list_languages
-from app.schemas.api_schemas import LanguageInfo, ProfileUpdateRequest, UserProfileResponse
+from app.schemas.api_schemas import (
+    BookmarkCreateRequest,
+    BookmarkItem,
+    LanguageInfo,
+    ProfileUpdateRequest,
+    SearchHistoryCreateRequest,
+    SearchHistoryItem,
+    UserProfileResponse,
+)
 from app.services.notification_service import NotificationService
 
 router = APIRouter(prefix="/profile", tags=["User Profile & Languages"])
@@ -163,3 +173,140 @@ def delete_my_account(
     db.delete(current_user)
     db.commit()
     return {"status": "deleted"}
+
+
+@router.get("/bookmarks", response_model=list[BookmarkItem])
+def list_bookmarks(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(UserBookmark)
+        .filter(UserBookmark.user_id == current_user.id)
+        .order_by(UserBookmark.created_at.desc())
+        .all()
+    )
+    return [
+        BookmarkItem(id=r.id, item_id=r.item_id, item_kind=r.item_kind, title=r.title, created_at=r.created_at)
+        for r in rows
+    ]
+
+
+@router.post("/bookmarks", response_model=BookmarkItem, status_code=status.HTTP_201_CREATED)
+def add_bookmark(
+    payload: BookmarkCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    existing = (
+        db.query(UserBookmark)
+        .filter(
+            UserBookmark.user_id == current_user.id,
+            UserBookmark.item_kind == payload.item_kind,
+            UserBookmark.item_id == payload.item_id,
+        )
+        .first()
+    )
+    if existing:
+        existing.title = payload.title
+        db.commit()
+        db.refresh(existing)
+        row = existing
+    else:
+        row = UserBookmark(
+            user_id=current_user.id,
+            item_id=payload.item_id,
+            item_kind=payload.item_kind,
+            title=payload.title,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return BookmarkItem(
+        id=row.id,
+        item_id=row.item_id,
+        item_kind=row.item_kind,
+        title=row.title,
+        created_at=row.created_at,
+    )
+
+
+@router.delete("/bookmarks/{item_kind}/{item_id}")
+def delete_bookmark(
+    item_kind: str,
+    item_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    deleted = (
+        db.query(UserBookmark)
+        .filter(
+            UserBookmark.user_id == current_user.id,
+            UserBookmark.item_kind == item_kind,
+            UserBookmark.item_id == item_id,
+        )
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {"status": "deleted", "count": int(deleted)}
+
+
+@router.get("/search-history", response_model=list[SearchHistoryItem])
+def list_search_history(
+    feature: Optional[str] = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(UserSearchHistory).filter(UserSearchHistory.user_id == current_user.id)
+    if feature:
+        q = q.filter(UserSearchHistory.feature == feature)
+    rows = q.order_by(UserSearchHistory.created_at.desc()).limit(limit).all()
+    return [
+        SearchHistoryItem(
+            id=r.id,
+            feature=r.feature,
+            query_text=r.query_text,
+            filters_json=r.filters_json,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/search-history", response_model=SearchHistoryItem, status_code=status.HTTP_201_CREATED)
+def record_search_history(
+    payload: SearchHistoryCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = UserSearchHistory(
+        user_id=current_user.id,
+        feature=payload.feature,
+        query_text=payload.query_text.strip(),
+        filters_json=payload.filters_json,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return SearchHistoryItem(
+        id=row.id,
+        feature=row.feature,
+        query_text=row.query_text,
+        filters_json=row.filters_json,
+        created_at=row.created_at,
+    )
+
+
+@router.delete("/search-history")
+def clear_search_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    deleted = (
+        db.query(UserSearchHistory)
+        .filter(UserSearchHistory.user_id == current_user.id)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    return {"status": "deleted", "count": int(deleted)}

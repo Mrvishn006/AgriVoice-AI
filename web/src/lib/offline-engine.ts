@@ -192,15 +192,74 @@ export function answerOfflineAgronomy(
       answer_text: ans,
       intent: "crop_health",
       follow_up_questions: ["Are older lower leaves yellow or young top leaves?", "Scan a leaf in Crop Doctor"],
-      confidence_note: "Offline ICAR preliminary triage guidance; confirm chemical dosing with local KVK.",
+      confidence_note: "VERIFIED OFFLINE KNOWLEDGE: ICAR preliminary triage guidance; confirm chemical dosing with local KVK.",
       provider_used: "offline_agronomy_engine",
       is_live_ai: false,
       created_at: nowIso,
     };
   }
 
+  // Retrieval across bundled ICAR knowledge & official schemes when offline
+  const qWords = q.split(/\s+/).filter((w) => w.length >= 3);
+  if (qWords.length > 0) {
+    const arts = bundledKnowledgeBaseline(lang);
+    let bestArt: KnowledgeArticle | null = null;
+    let bestScore = 0;
+    for (const art of arts) {
+      const text = `${art.title} ${art.summary} ${art.key_steps.join(" ")} ${art.crops_applicable.join(" ")}`.toLowerCase();
+      const score = qWords.filter((w) => text.includes(w)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestArt = art;
+      }
+    }
+    if (bestArt && bestScore >= 1) {
+      return {
+        session_id: sessionId,
+        language_code: lang,
+        bcp47_locale: bcp,
+        answer_text: `${bestArt.title}: ${bestArt.summary} Steps: ${bestArt.key_steps.join("; ")}`,
+        intent: "cultivation",
+        follow_up_questions: ["Open Knowledge Center for full guide"],
+        confidence_note: `VERIFIED OFFLINE KNOWLEDGE (${bestArt.source}, updated ${bestArt.updated_at}). Limitation: offline knowledge base only.`,
+        provider_used: "offline_knowledge_retrieval",
+        is_live_ai: false,
+        created_at: nowIso,
+      };
+    }
+
+    const sch = bundledSchemesBaseline().find((s) =>
+      qWords.some((w) => `${s.name} ${s.short_name} ${s.summary}`.toLowerCase().includes(w))
+    );
+    if (sch) {
+      return {
+        session_id: sessionId,
+        language_code: lang,
+        bcp47_locale: bcp,
+        answer_text: `${sch.name}: ${sch.summary} Official portal: ${sch.official_url}`,
+        intent: "govt_scheme",
+        follow_up_questions: ["Open Government Schemes for documents & portal link"],
+        confidence_note: `VERIFIED OFFLINE KNOWLEDGE (${sch.ministry_or_state}, ${sch.last_verified}).`,
+        provider_used: "offline_knowledge_retrieval",
+        is_live_ai: false,
+        created_at: nowIso,
+      };
+    }
+  }
+
   return null;
 }
+
+const OFFLINE_KC: Record<string, [number, number, number, number]> = {
+  cotton: [0.35, 1.15, 0.7, 1.2],
+  paddy: [1.05, 1.2, 0.9, 0.5],
+  rice: [1.05, 1.2, 0.9, 0.5],
+  chilli: [0.6, 1.05, 0.9, 0.6],
+  wheat: [0.3, 1.15, 0.4, 1.0],
+  tomato: [0.6, 1.15, 0.8, 0.7],
+  maize: [0.3, 1.2, 0.6, 1.0],
+  groundnut: [0.4, 1.15, 0.6, 0.7],
+};
 
 export function calculateIrrigationOffline(
   req: IrrigationAdviceRequest,
@@ -212,57 +271,68 @@ export function calculateIrrigationOffline(
   if (!req.irrigation_method.trim()) missing.push("irrigation_method");
   if (missing.length > 0) {
     return {
-      recommendation: `Please provide missing details before planning irrigation: ${missing.join(", ")}.`,
+      recommendation: `Cannot calculate ETc without required inputs: ${missing.join(", ")}.`,
       action_status: "insufficient_info",
-      next_window: "Enter crop, soil type, and irrigation method.",
-      estimated_water_note: "Calculation requires crop, soil type, and method.",
-      reasons: ["Irrigation timing depends strongly on soil retention and irrigation method efficiency."],
-      water_saving_tips: ["Check soil moisture 10 cm deep before running pump."],
+      next_window: "Provide crop, soil type, and irrigation method.",
+      estimated_water_note: "No irrigation estimate was fabricated because inputs are incomplete.",
+      reasons: ["FAO-56 irrigation depth requires crop Kc, soil Readily Available Water, and method efficiency."],
+      water_saving_tips: ["Check soil moisture 10 cm deep by hand before running pump."],
       sufficient_info: false,
       missing_fields: missing,
+      formula_method: "FAO-56 Crop Evapotranspiration (halted — missing inputs)",
+      calculated_estimate: {},
+      assumptions: [],
+      limitations: ["Required agronomic fields were missing."],
+      data_classification: "UNAVAILABLE",
     };
   }
 
+  const cropL = req.crop.toLowerCase();
+  const stageL = (req.growth_stage || "vegetative").toLowerCase();
+  const matched = Object.entries(OFFLINE_KC).find(([k]) => cropL.includes(k));
+  const [kcIni, kcMid, kcEnd, rootM] = matched ? matched[1] : [0.45, 1.1, 0.7, 0.8];
+  const kc = stageL.includes("seed") || stageL.includes("init")
+    ? kcIni
+    : stageL.includes("harv") || stageL.includes("late")
+      ? kcEnd
+      : stageL.includes("veg")
+        ? Number(((kcIni + kcMid) / 2).toFixed(2))
+        : kcMid;
+
+  const et0Vals = (cachedWeather?.forecast || []).slice(0, 3).map((d) => d.et0_mm).filter((v): v is number => typeof v === "number");
+  const et0 = et0Vals.length > 0 ? Number((et0Vals.reduce((a, b) => a + b, 0) / et0Vals.length).toFixed(2)) : 4.5;
+  const etc = Number((kc * et0).toFixed(2));
+
   const soilLow = req.soil_type.toLowerCase();
-  const interval =
-    soilLow.includes("black") || soilLow.includes("clay")
-      ? "Every 6–8 days"
-      : soilLow.includes("sand") || soilLow.includes("red")
-        ? "Every 3–4 days (lighter cycles)"
-        : "Every 4–6 days";
-
-  const methodNote = req.irrigation_method.toLowerCase().includes("drip")
-    ? "Run drip lines for 45–60 minutes early morning to cut evaporation loss vs flood irrigation."
-    : req.irrigation_method.toLowerCase().includes("sprinkler")
-      ? "Run sprinklers early morning or evening in calm wind to prevent drift."
-      : "Use alternate-furrow irrigation and prevent prolonged root stagnation (except paddy).";
-
+  const rawMm = soilLow.includes("clay") || soilLow.includes("black") ? Number((50 * rootM).toFixed(1)) : soilLow.includes("sand") || soilLow.includes("red") ? Number((29 * rootM).toFixed(1)) : Number((42 * rootM).toFixed(1));
+  const eta = req.irrigation_method.toLowerCase().includes("drip") ? 0.9 : req.irrigation_method.toLowerCase().includes("sprinkler") ? 0.75 : 0.6;
   const rain48 = cachedWeather ? cachedWeather.forecast.slice(0, 2).reduce((sum, d) => sum + (d.rain_mm || 0), 0) : 0;
-  const tempC = cachedWeather ? cachedWeather.temperature_c : 30;
-  const reasons: string[] = [];
-  if (cachedWeather) {
-    reasons.push(
-      `Calculated offline using cached weather for ${cachedWeather.location_name}: ${cachedWeather.temperature_c}°C, 48h forecast rain ${rain48.toFixed(1)} mm (cached ${cachedWeather.last_updated.slice(0, 16)}).`
-    );
-  } else {
-    reasons.push("Estimated offline calculation (no cached weather saved): based strictly on soil texture, method efficiency, and growth stage.");
-  }
-  reasons.push(`Baseline interval for ${req.soil_type}: ${interval}.`);
+  const effRain = Number(Math.min(40, ((cachedWeather?.rainfall_mm ?? 0) + rain48) * 0.8).toFixed(1));
+  const demand3d = Number((etc * 3).toFixed(1));
+  const netMm = Number(Math.max(0, demand3d - effRain).toFixed(1));
+  const grossMm = Number((netMm / eta).toFixed(1));
+  const intervalDays = Math.max(1, Math.min(14, Math.round(rawMm / Math.max(0.5, etc))));
+  const tempC = cachedWeather ? cachedWeather.temperature_c : null;
 
-  const delayForRain = rain48 >= 15 || (cachedWeather?.rainfall_mm ?? 0) >= 8;
-  const action_status = delayForRain ? "delay_rain_expected" : tempC >= 36 ? "irrigate_today" : "monitor";
-  const next_window = delayForRain ? "Delay 48–72 hours; recheck topsoil after rain" : tempC >= 36 ? "Early morning (5:30–8:30 AM)" : interval;
+  const reasons: string[] = [
+    cachedWeather
+      ? `CACHED HISTORICAL DATA (${cachedWeather.location_name}, saved ${cachedWeather.last_updated.slice(0, 16)}): ET0=${et0} mm/day, 48h rain=${rain48.toFixed(1)} mm.`
+      : `VERIFIED OFFLINE KNOWLEDGE: Offline baseline ET0=${et0} mm/day (no live/cached weather for your location yet).`,
+    `FAO-56 Formula: ETc = Kc (${kc}) × ET0 (${et0}) = ${etc} mm/day; 3-day demand=${demand3d} mm, Net=${netMm} mm, Gross (η=${eta})=${grossMm} mm.`,
+  ];
+
+  const delayForRain = effRain >= demand3d || (cachedWeather?.rainfall_mm ?? 0) >= 8;
+  const action_status = delayForRain ? "delay_rain_expected" : etc >= 5.5 || (tempC ?? 0) >= 36 ? "irrigate_today" : "monitor";
+  const next_window = delayForRain ? "Delay 48–72 hours; recheck topsoil after rain" : `~${grossMm} mm gross every ${intervalDays} days`;
   const recommendation = delayForRain
-    ? `Estimated Offline Advice: Delay irrigation for ${req.crop}. Cached forecast indicates ${rain48.toFixed(1)} mm rainfall.`
-    : tempC >= 36
-      ? `Estimated Offline Advice: Warm conditions (${tempC}°C) increase transpiration; irrigate ${req.crop} (${req.growth_stage}) ${interval}.`
-      : `Estimated Offline Advice: Check moisture 3–4 inches deep for ${req.crop} (${req.growth_stage}); follow ${interval} via ${req.irrigation_method}.`;
+    ? `Delay irrigation for ${req.crop}. Effective rainfall (${effRain} mm) meets 3-day ETc (${demand3d} mm).`
+    : `Estimated ${grossMm} mm gross water every ${intervalDays} days for ${req.crop} (${req.growth_stage || "vegetative"}) via ${req.irrigation_method}.`;
 
   return {
     recommendation,
     action_status,
     next_window,
-    estimated_water_note: methodNote,
+    estimated_water_note: `Gross depth = ${grossMm} mm (${grossMm} L/m²) at application efficiency η = ${eta}.`,
     reasons,
     weather_considered: cachedWeather ? { location_name: cachedWeather.location_name, temperature_c: tempC, rain_48h_mm: rain48, cached: true } : null,
     water_saving_tips: [
@@ -271,6 +341,33 @@ export function calculateIrrigationOffline(
     ],
     sufficient_info: true,
     missing_fields: [],
+    inputs_used: {
+      crop: req.crop,
+      growth_stage: req.growth_stage || "vegetative",
+      soil_type: req.soil_type,
+      irrigation_method: req.irrigation_method,
+      weather_mode: cachedWeather ? "Cached weather" : "No weather connected",
+    },
+    formula_method: "FAO-56: ETc = Kc × ET0; Net = max(0, 3×ETc − 0.8×Rain_48h); Gross = Net / η",
+    calculated_estimate: {
+      et0_mm_day: et0,
+      kc,
+      etc_mm_day: etc,
+      effective_rain_48h_mm: effRain,
+      net_irrigation_mm: netMm,
+      gross_irrigation_mm: grossMm,
+      application_efficiency: eta,
+      recommended_interval_days: intervalDays,
+    },
+    assumptions: [
+      `FAO-56 Kc = ${kc} (${matched ? "exact crop lookup" : "generic row-crop default"})`,
+      `Method efficiency η = ${eta}`,
+      cachedWeather ? "Rainfall & ET0 taken from previously cached Open-Meteo response" : "Reference baseline ET0 = 4.5 mm/day assumed because device is offline with no cached weather",
+    ],
+    limitations: [
+      "Offline calculation cannot query live Open-Meteo ET0 or measure real field tensiometer soil moisture.",
+    ],
+    data_classification: cachedWeather ? "CACHED HISTORICAL DATA" : "VERIFIED OFFLINE KNOWLEDGE",
   };
 }
 

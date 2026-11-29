@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_optional_current_user
 from app.core.rate_limiter import enforce_ai_rate_limit
 from app.db.database import get_db
 from app.db.models import User
@@ -34,7 +34,7 @@ async def analyze_crop_photo(
     affected_area: Optional[str] = Form(default=None),
     language_code: str = Form(default="en"),
     retain_image: bool = Form(default=True),
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     raw = await image.read()
@@ -82,7 +82,7 @@ def delete_crop_doctor_record(
 
 
 @router.get("/crops", response_model=list[CropDoctorSupportedCropItem])
-def get_crop_doctor_supported_crops(current_user: User = Depends(get_current_user)):
+def get_crop_doctor_supported_crops(current_user: Optional[User] = Depends(get_optional_current_user)):
     return [CropDoctorSupportedCropItem(**c) for c in get_disease_registry().list_crops()]
 
 
@@ -90,7 +90,7 @@ def get_crop_doctor_supported_crops(current_user: User = Depends(get_current_use
 def get_crop_doctor_diseases(
     crop: Optional[str] = Query(default=None),
     model_supported: Optional[bool] = Query(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     rows = get_disease_registry().list_all(crop=crop, model_supported=model_supported)
     return [DiseaseKnowledgeItem(**r) for r in rows]
@@ -99,7 +99,7 @@ def get_crop_doctor_diseases(
 @router.get("/diseases/{disease_id}", response_model=DiseaseKnowledgeItem)
 def get_crop_doctor_disease_detail(
     disease_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
 ):
     row = get_disease_registry().get_by_id(disease_id)
     if not row:
@@ -108,12 +108,12 @@ def get_crop_doctor_disease_detail(
 
 
 @router.get("/model-info", response_model=CropDoctorModelInfoResponse)
-def get_crop_doctor_model_info(current_user: User = Depends(get_current_user)):
+def get_crop_doctor_model_info(current_user: Optional[User] = Depends(get_optional_current_user)):
     return CropDoctorModelInfoResponse(**get_crop_doctor_engine().model_info())
 
 
 @router.get("/health", response_model=CropDoctorHealthResponse)
-def get_crop_doctor_health(current_user: User = Depends(get_current_user)):
+def get_crop_doctor_health(current_user: Optional[User] = Depends(get_optional_current_user)):
     engine = get_crop_doctor_engine()
     reg = get_disease_registry()
     ai_diag = crop_doctor_service.ai_provider.provider_diagnostics()

@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_optional_current_user
 from app.core.rate_limiter import enforce_ai_rate_limit
 from app.db.database import get_db
 from app.db.models import User
@@ -21,7 +21,7 @@ ai_diagnostics = ConfigurableAIProvider()
 
 
 @router.get("/providers")
-def get_ai_provider_status(current_user: User = Depends(get_current_user)):
+def get_ai_provider_status(current_user: Optional[User] = Depends(get_optional_current_user)):
     """Return non-secret status of configured AI, Vision, and Speech providers."""
     return ai_diagnostics.provider_diagnostics()
 
@@ -33,7 +33,7 @@ def get_ai_provider_status(current_user: User = Depends(get_current_user)):
 )
 async def ask_assistant(
     payload: AssistantAskRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     result = await assistant_service.ask(

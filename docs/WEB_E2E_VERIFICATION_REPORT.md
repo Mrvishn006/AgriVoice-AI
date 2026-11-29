@@ -1,53 +1,39 @@
-# AgriVoice AI — Web PWA E2E Verification Report
+# AgriVoice AI — Real-World Data Integrity & E2E Verification Report
 
-## Summary of Executed Checks (All Observed Clean Passes)
+## 1. Global Data Integrity Classification Summary
 
-| Verification Layer | Command / Harness | Scope | Outcome |
-|---|---|---|---|
-| **TypeScript Static Check** | `cd web && npm run typecheck` | Full `web/src` & `web/tests` | **PASSED** (`0` errors) |
-| **ESLint (Strict Zero-Warning)** | `cd web && npm run lint` | `eslint . --max-warnings=0` | **PASSED** (`0` warnings, `0` errors) |
-| **Vitest Unit & Component Tests** | `cd web && npm run test` | `offline-and-onnx.test.ts` (4), `ui-components.test.tsx` (1) | **PASSED** (`5/5 passed` in `1.58s`) |
-| **Next.js Production Build** | `cd web && npm run build` | `copy-ort-wasm.mjs` + `next build` (13 routes) | **PASSED** (`13/13` static pages built) |
-| **Playwright Live Chromium E2E** | `npx playwright test` vs live `uvicorn` (`:8000`, SQLite + public AGMARKNET fallback) + `next start` (`:3000`) | 6 end-to-end tests + 54 viewport/route layout assertions | **PASSED** (`6/6 passed` in `28.5s`) |
-| **Backend Pytest Regression** | `cd backend && python -m pytest -v` | 36 FastAPI backend integration/unit tests | **PASSED** (`36/36 passed` in `17.94s`) |
+Every data flow across the Web PWA (`web/`) and FastAPI/MySQL backend (`backend/`) is classified explicitly into one of the seven required provenance categories:
 
----
-
-## Playwright End-to-End Scenarios Verified
-
-1. **PWA Manifest, Icons, Service Worker & Onboarding Flow (`1.5s`)**
-   - Verified `GET /manifest.webmanifest` returns HTTP `200`, `name` includes `"AgriVoice AI"`, and `display: "standalone"`.
-   - Verified `GET /icons/icon-192.svg` returns HTTP `200`.
-   - Confirmed Service Worker (`/sw.js`) registers cleanly in Chromium with zero uncaught `pageerror` events.
-   - Completed first-run onboarding language selection (`English`) and dismissed the onboarding card cleanly after `IndexedDB` preference hydration (`data-prefs-ready="true"`).
-
-2. **Responsive Overflow Check Across Mobile, Tablet, and Desktop (`10.3s`)**
-   - Checked all 9 application routes (`/`, `/assistant`, `/crop-doctor`, `/mandi`, `/weather`, `/irrigation`, `/knowledge`, `/schemes`, `/profile`) across 6 viewports (`360x780`, `390x844`, `430x932`, `768x1024`, `1366x768`, `1920x1080`) = **54 route/viewport checks**.
-   - Asserted `document.documentElement.scrollWidth <= window.innerWidth + 1` on every single viewport/route combination with zero horizontal overflow.
-
-3. **Assistant Q&A, Reload Persistence & History Clear (`6.3s`)**
-   - Submitted a real farming query on `/assistant` (`"What is the best fertilizer schedule for paddy?"`) via FastAPI `/api/v1/assistant/ask` (`rule_based` provider).
-   - Verified message appearance, persisted across full page `reload()`, triggered clear confirmation modal (`Clear` -> `Confirm Clear`), and confirmed removal.
-
-4. **Crop Doctor Browser ONNX WASM Inference & OOD Rejection (`2.6s`)**
-   - Uploaded a synthesized dark/blank `224x224` PNG -> clicked `"Scan Offline in Browser (ONNX WASM)"` -> verified low-brightness / OOD rejection guard triggered cleanly.
-   - Uploaded a textured green leaf `224x224` PNG -> executed real in-browser MobileNetV3 (`crop_doctor_model.onnx`, `onnxruntime-web` WASM from `/ort/`) inference -> verified result confidence and provider badge rendered cleanly.
-
-5. **Mandi, Weather, Irrigation, Knowledge Bookmark & Schemes (`4.2s`)**
-   - `/mandi`: Searched `Cotton` and exercised `"Compare Mandis"`.
-   - `/weather`: Searched `"Warangal"` via Open-Meteo geocoding + forecast flow.
-   - `/irrigation`: Calculated smart schedule for `Cotton` crop and rendered `"Irrigation Recommendation"`.
-   - `/knowledge`: Verified seeded agronomy guides rendered and toggled an offline `IndexedDB` bookmark.
-   - `/schemes`: Verified seeded schemes (`PM-KISAN` / `PMFBY`) rendered with valid external `https://` official `.gov.in` links.
-
-6. **Profile Theme Switch, Live Backend Readiness & Offline Resilience (`2.6s`)**
-   - Toggled `dark` and `light` theme modes on `/profile` and asserted `<html>` `.dark` class transitions.
-   - Clicked `"Check Live"` (`/health/ready`) against live `uvicorn` and confirmed `"FastAPI + Database (sqlite)"` and `"live_agmarknet"` appeared.
-   - Simulated `context.setOffline(true)` -> verified top connection pill switched to `OFFLINE` -> navigated offline to `/irrigation` -> ran offline irrigation calculation -> restored `context.setOffline(false)` and confirmed recovery.
+1. **`LIVE API DATA`**: Open-Meteo Forecast/ET0/Geocoding (`api.open-meteo.com`), `data.gov.in` AGMARKNET Mandi API (`9ef84268-d588-465a-a308-a864a43d0070`), and optional cloud AI/Email APIs (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, `RESEND_API_KEY`).
+2. **`REAL LOCAL AI INFERENCE`**: Trained 35-class `MobileNetV3-Small` ONNX model (`crop_doctor_model.onnx`, `5.94 MB`) executing genuinely via `onnxruntime-web` WASM in the browser or `onnxruntime` on FastAPI (`~63.53%` held-out top-1 accuracy; preliminary screening only).
+3. **`VERIFIED OFFLINE KNOWLEDGE`**: ICAR / SAU / KVK agronomy guides, Disease Knowledge Registry (`35+` entries), documented FAO-56 $K_c$ irrigation formulas, and official `.gov.in` Government Schemes metadata (`last_verified` + `source_url` shown cleanly).
+4. **`USER-PROVIDED DATA`**: Registered Phone+PIN / Email OTP accounts, Farmer Profiles, Saved Crops, Uploaded Leaf Images, Bookmarks (`user_bookmarks`), Search History (`user_search_history`), Crop Doctor History, and Conversation History persisted in MySQL `8.0`.
+5. **`CACHED HISTORICAL DATA`**: Previously retrieved real Open-Meteo weather responses and previously fetched non-demo AGMARKNET mandi records stored in MySQL (`weather_records`, `market_price_records`) and client IndexedDB (`agrivoice_pwa_db`), stamped with actual fetch timestamps.
+6. **`DEMONSTRATION DATA`**: Confined strictly to `pytest` test fixtures (`os.getenv("PYTEST_CURRENT_TEST")`); excluded from production startup seeding and stripped from live production responses.
+7. **`UNAVAILABLE`**: Displayed whenever an external API (`data.gov.in`, Open-Meteo) is unreachable and no real cached record exists, or when required inputs (`crop`, `soil_type`, `irrigation_method`) are omitted.
 
 ---
 
-## Honest Verification Boundaries
+## 2. Final Acceptance Verification Matrix
 
-- All Playwright browser checks ran on headless/desktop **Playwright Chromium** across mobile (`360px`–`430px`), tablet (`768px`), and desktop (`1366px`–`1920px`) viewports; physical Android/iOS Safari touchscreens, hardware camera sensors, GPS chips, and hardware microphones were not connected in this automated run.
-- Browser Web Speech API (`SpeechRecognition`) and PWA `"Add to Home Screen"` OS install prompts vary by browser vendor and require HTTPS (or `localhost`/`127.0.0.1`) in production.
+| Feature | Real source/model | Actual test | Result | Limitations |
+|---|---|---|---|---|
+| **Crop Doctor** | `MobileNetV3-Small` ONNX (`crop_doctor_model.onnx`, `35` classes across `15` crops) running via `onnxruntime-web` WASM & server `onnxruntime` | Uploaded real PlantDoc held-out images (`Corn leaf blight/02c.jpg` `960x540` -> `Maize / Northern / Turcicum Leaf Blight` `87.56%`; `Bell_pepper leaf` `800x582` -> `45.46%`; `Potato leaf early blight/3023.jpg` -> `44.44%` honestly flagged `low`/unverified; dark frame OOD rejection; invalid text file `HTTP 400`) + Playwright Browser ONNX WASM scan | **PASS** | Held-out accuracy is `~63.53%` top-1 across 15 trained crops; crops outside trained weights trigger unsupported-crop KVK triage instead of visual classification. Preliminary screening only, not a confirmed diagnosis. |
+| **Mandi** | Official Government of India AGMARKNET `data.gov.in` API (`9ef84268-...`) with zero production demo fallback | Executed live requests (`GET /api/v1/mandi/prices?commodity=Cotton&refresh=true` -> returned `173` live records, e.g. `Babra APMC Gujarat` Modal `₹9775.0/q`, `is_demo=false`, `LIVE OFFICIAL DATA`); observed upstream `ReadTimeout` cleanly surfaced `status=UNAVAILABLE`, `total=0` without fake fallback prices | **PASS** | Upstream `api.data.gov.in` occasionally experiences latency/timeouts or off-market-day zero-arrival responses, returning `UNAVAILABLE` unless prior real cache exists in MySQL/IndexedDB. |
+| **Weather** | Live Open-Meteo Forecast, FAO-56 $ET_0$ & Geocoding API (`api.open-meteo.com`, keyless) | Tested live `Warangal` geocode + forecast (`GET /api/v1/weather?lat=17.9689&lon=79.5941`: `27.0°C`, `42.0%` humidity, `et0_day0=3.81 mm/day`, `is_live=true`) & Playwright `/weather` search + forecast render | **PASS** | Relies on browser GPS permission or user-selected Open-Meteo location; never injects default weather when unconfigured/offline. |
+| **Voice Assistant** | Scored Knowledge-Retrieval Engine (`KNOWLEDGE_ARTICLES`, `35+` ICAR disease registry entries, `VERIFIED_SCHEMES`, `SEED_CROPS`) + optional Gemini/OpenAI/Sarvam + Web Speech API | Sent real English & Telugu farming questions via `/assistant` & `/api/v1/assistant/ask` (`rice blast` -> retrieved IRRI/ICAR Rice BLB symptoms & guidance, `provider_used=verified_knowledge_retrieval`; `split urea` -> retrieved NPK split guide); verified session persistence across reload & clear | **PASS** | Without paid `GEMINI_API_KEY` / `OPENAI_API_KEY` / `SARVAM_API_KEY`, runs on local knowledge retrieval + rule-based multi-turn engine (cannot answer open-ended non-indexed topics). Browser `SpeechRecognition` depends on browser/OS vendor support. |
+| **Irrigation** | FAO-56 Crop Evapotranspiration ($ET_c = K_c \times ET_0$) + soil Readily Available Water (`RAW`) + application efficiency ($\eta$) + Hargreaves fallback | Verified empty required fields return `sufficient_info=false` (`UNAVAILABLE`); submitted `Cotton`, `Black cotton soil`, `Drip`, `Flowering`, `Warangal` -> returned `ET0=3.7 mm/day`, `Kc=1.15`, `ETc=4.25 mm/day`, 3-day demand `12.8 mm`, Gross `14.2 mm`, `η=0.9`, assumptions & limitations | **PASS** | Uses documented crop-stage FAO-56 $K_c$ and texture assumptions; does not read physical in-situ tensiometers or groundwater salinity. |
+| **Schemes** | Official Govt of India portal definitions (`pmkisan.gov.in`, `pmfby.gov.in`, `myscheme.gov.in`, `soilhealth.dac.gov.in`, `pmksy.gov.in`, `enam.gov.in`) | Verified all records contain eligibility, benefits, required documents, application steps, `official_url`, `source_url`, `last_verified`, and explicit static-reference disclaimer (`VERIFIED OFFLINE KNOWLEDGE`); verified links in Playwright | **PASS** | Scheme cut-off dates and state subsidy percentages are static verified snapshots (`2026-11-01`); live government portal scraping is not performed, so farmers are instructed to verify updates on `.gov.in`. |
+| **Database** | Real **MySQL `8.0.46`** (`schema.sql` 14 `utf8mb4` tables) + SQLAlchemy ORM + client IndexedDB | Initialized fresh MySQL `8.0.46` (`14` tables created), verified `/health` (`database_backend=mysql`), registered user, updated profile, created/fetched/deleted `user_bookmarks`, `crop_analysis_records`, `conversation_history`, `user_search_history`, ran `DELETE /api/v1/profile/me`, verified `0` rows remained in MySQL; caught & fixed `VARCHAR(255)` strict overflow on `confidence_note` | **PASS** | Local E2E verified against local MySQL `8.0.46`; remote production deployments require provisioned managed MySQL 8.0 + `DATABASE_URL` & strict `CORS_ORIGINS`. |
+| **Offline Mode** | Service Worker (`/sw.js`, 17 precached routes/ML assets), IndexedDB (`agrivoice_pwa_db`), Client `onnxruntime-web` WASM | Simulated network disconnect in Playwright (`context.setOffline(true)`), verified top connection pill switched to `OFFLINE`, ran offline browser ONNX WASM leaf scan + offline FAO-56 irrigation calculation, and verified recovery upon `setOffline(false)` | **PASS** | Offline live APIs (fresh AGMARKNET prices / fresh Open-Meteo weather / MySQL writes) are unavailable while disconnected; changes remain in client IndexedDB (`pending_sync`) until reconnection and sign-in. |
+
+---
+
+## 3. Suite Execution Totals (Observed After Final Code Edits)
+
+- **Web TypeScript (`npm run typecheck`):** `0` errors.
+- **Web ESLint (`npm run lint`):** `eslint . --max-warnings=0` -> `0` warnings, `0` errors.
+- **Web Vitest (`npm run test`):** `5/5` passed.
+- **Web Production Build (`npm run build`):** `14/14` static pages built (`/`, `/assistant`, `/crop-doctor`, `/diagnostics`, `/irrigation`, `/knowledge`, `/mandi`, `/offline`, `/profile`, `/schemes`, `/weather`).
+- **Backend Pytest (`python -m pytest -v`):** `39/39` passed cleanly.
+- **Playwright Chromium E2E vs Live MySQL `8.0.46` + FastAPI + Production `next start`:** `6/6` suites passed (`29.8s`), including `60` responsive layout assertions across `360x780`, `390x844`, `430x932`, `768x1024`, `1366x768`, and `1920x1080`.

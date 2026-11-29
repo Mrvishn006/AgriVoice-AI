@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { CloudRain, LocateFixed, MapPin, RefreshCw, Search, Wind } from "lucide-react";
-import { SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
+import { DataClassificationBadge, SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
 import { useAgri } from "@/context/AgriContext";
 import { agriApi } from "@/lib/api-client";
 import { getUiCopy } from "@/lib/i18n";
@@ -178,15 +178,9 @@ export default function WeatherPage() {
                 <p className="mt-1 text-3xl font-bold">{weather.temperature_c}°C</p>
                 <p className="text-sm font-medium">{weather.condition}</p>
               </div>
-              <span
-                className={`rounded-full px-3 py-1 text-[11px] font-bold ${
-                  fromCache || weather.is_cached
-                    ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                    : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
-                }`}
-              >
-                {fromCache || weather.is_cached ? "CACHED FORECAST" : "LIVE OPEN-METEO"}
-              </span>
+              <DataClassificationBadge
+                classification={!fromCache && weather.is_live ? "LIVE API DATA" : "CACHED HISTORICAL DATA"}
+              />
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-[var(--bg-muted)] p-3 text-center text-xs">
@@ -259,7 +253,9 @@ export default function WeatherPage() {
                       <p className="font-bold">
                         {d.temp_min_c}° / {d.temp_max_c}°C
                       </p>
-                      <p className="text-[11px] text-sky-700 dark:text-sky-300">{d.rain_mm} mm</p>
+                      <p className="text-[11px] text-sky-700 dark:text-sky-300">
+                        {d.rain_mm} mm{d.et0_mm != null ? ` • ET0 ${d.et0_mm.toFixed(1)} mm` : ""}
+                      </p>
                     </div>
                   </div>
                 ))}

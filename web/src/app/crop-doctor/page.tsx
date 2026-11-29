@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Camera, Cpu, Send, Trash2, Upload, Volume2 } from "lucide-react";
-import { SectionCard, StatusNotice } from "@/components/UiPrimitives";
+import { SectionCard, StatusNotice, DataClassificationBadge } from "@/components/UiPrimitives";
 import { useAgri } from "@/context/AgriContext";
 import { agriApi } from "@/lib/api-client";
 import { findLanguageSpec, getUiCopy } from "@/lib/i18n";
@@ -256,12 +256,34 @@ export default function CropDoctorPage() {
           <SectionCard>
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-                  {result.provider_used}
-                </p>
-                <h2 className="mt-1 text-base font-bold">
+                <div className="flex flex-wrap items-center gap-2">
+                  <DataClassificationBadge
+                    classification={
+                      result.is_live_ai
+                        ? "LIVE API DATA"
+                        : result.provider_used.includes("onnx")
+                          ? "REAL LOCAL AI INFERENCE"
+                          : "UNAVAILABLE"
+                    }
+                  />
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                    {result.provider_used}
+                  </span>
+                </div>
+                <h2 className="mt-1.5 text-base font-bold">
                   Confidence: {result.confidence_level.toUpperCase()} ({Math.round(result.confidence_score * 100)}%)
                 </h2>
+                {result.model_version && (
+                  <p className="text-[11px] text-[var(--text-secondary)]">Model: {result.model_version}</p>
+                )}
+                {result.inference_mode && (
+                  <p className="text-[11px] text-[var(--text-secondary)]">Mode: {result.inference_mode}</p>
+                )}
+                {result.image_metadata && result.image_metadata.width && (
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Validated Image: {result.image_metadata.format} ({result.image_metadata.width}×{result.image_metadata.height}px, {Math.round((result.image_metadata.size_bytes || 0) / 1024)} KB)
+                  </p>
+                )}
                 {result.crop_type && (
                   <p className="text-xs text-[var(--text-secondary)]">Crop Context: {result.crop_type}</p>
                 )}

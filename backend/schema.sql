@@ -233,3 +233,27 @@ CREATE TABLE IF NOT EXISTS user_notification_preferences (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT fk_notif_pref_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. User Bookmarks (Knowledge, Schemes, Crop Disease Guides)
+CREATE TABLE IF NOT EXISTS user_bookmarks (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    item_id VARCHAR(120) NOT NULL,
+    item_kind VARCHAR(32) NOT NULL COMMENT 'knowledge, scheme, disease',
+    title VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_bookmarks_user (user_id, created_at),
+    CONSTRAINT fk_bookmark_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 14. User Search History
+CREATE TABLE IF NOT EXISTS user_search_history (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    feature VARCHAR(32) NOT NULL COMMENT 'mandi, weather, knowledge, schemes',
+    query_text VARCHAR(255) NOT NULL,
+    filters_json JSON NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_search_history_user (user_id, feature, created_at),
+    CONSTRAINT fk_search_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

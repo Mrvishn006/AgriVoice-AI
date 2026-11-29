@@ -1,5 +1,29 @@
 import React from "react";
 import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import type { DataClassification } from "@/lib/types";
+
+export function DataClassificationBadge({
+  classification,
+}: {
+  classification: DataClassification;
+}) {
+  const palette: Record<DataClassification, string> = {
+    "LIVE API DATA": "border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
+    "REAL LOCAL AI INFERENCE": "border-teal-500/40 bg-teal-500/15 text-teal-800 dark:text-teal-200",
+    "VERIFIED OFFLINE KNOWLEDGE": "border-sky-500/40 bg-sky-500/15 text-sky-800 dark:text-sky-200",
+    "USER-PROVIDED DATA": "border-indigo-500/40 bg-indigo-500/15 text-indigo-800 dark:text-indigo-200",
+    "CACHED HISTORICAL DATA": "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200",
+    "DEMONSTRATION DATA": "border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200",
+    UNAVAILABLE: "border-red-500/40 bg-red-500/15 text-red-800 dark:text-red-200",
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-bold tracking-wide ${palette[classification]}`}
+    >
+      {classification}
+    </span>
+  );
+}
 
 export function SectionCard({
   children,

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Bookmark, ExternalLink, RefreshCw, Search, Volume2 } from "lucide-react";
-import { SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
+import { DataClassificationBadge, SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
 import { useAgri } from "@/context/AgriContext";
 import { agriApi } from "@/lib/api-client";
 import { findLanguageSpec, getUiCopy } from "@/lib/i18n";
@@ -84,9 +84,12 @@ export default function SchemesPage() {
       {schemes.map((s) => (
         <SectionCard key={s.id}>
           <div className="flex items-start justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
-              {s.category} • Verified: {s.last_verified}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <DataClassificationBadge classification="VERIFIED OFFLINE KNOWLEDGE" />
+              <span className="text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                {s.category} • Verified: {s.last_verified}
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               {speech.ttsSupported && (
                 <button
@@ -110,7 +113,13 @@ export default function SchemesPage() {
                     else n.delete(s.id);
                     return n;
                   });
-                  showToast(saved ? "Scheme bookmarked offline." : "Bookmark removed.", "info");
+                  try {
+                    if (saved) await agriApi.saveBookmarkToServer(s.id, "scheme", s.name);
+                    else await agriApi.deleteBookmarkFromServer("scheme", s.id);
+                  } catch {
+                    // Guest or offline: IndexedDB still stores bookmark
+                  }
+                  showToast(saved ? "Scheme bookmarked." : "Bookmark removed.", "info");
                 }}
                 aria-label="Bookmark scheme"
                 className="rounded-full p-1.5 hover:bg-[var(--bg-muted)]"
@@ -146,6 +155,11 @@ export default function SchemesPage() {
             </div>
           </div>
 
+          {s.verification_status && (
+            <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
+              Source: {s.source_url || s.official_url} • {s.verification_status}
+            </p>
+          )}
           <a
             href={s.official_url}
             target="_blank"

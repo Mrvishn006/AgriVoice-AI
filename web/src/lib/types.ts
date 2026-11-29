@@ -8,6 +8,15 @@ export interface AuthResponse {
   email_verified?: boolean;
 }
 
+export type DataClassification =
+  | "LIVE API DATA"
+  | "REAL LOCAL AI INFERENCE"
+  | "VERIFIED OFFLINE KNOWLEDGE"
+  | "USER-PROVIDED DATA"
+  | "CACHED HISTORICAL DATA"
+  | "DEMONSTRATION DATA"
+  | "UNAVAILABLE";
+
 export interface LanguageInfo {
   code: string;
   bcp47_locale: string;
@@ -140,6 +149,14 @@ export interface CropDoctorResponse {
   recommend_expert: boolean;
   disclaimer: string;
   provider_used: string;
+  model_version?: string;
+  inference_mode?: string;
+  image_metadata?: {
+    format?: string;
+    width?: number;
+    height?: number;
+    size_bytes?: number;
+  };
   is_live_ai: boolean;
   image_retained: boolean;
   image_quality_note?: string | null;
@@ -246,6 +263,7 @@ export interface ForecastDay {
   temp_min_c: number;
   rain_mm: number;
   precipitation_probability_max_pct?: number | null;
+  et0_mm?: number | null;
   condition: string;
 }
 
@@ -308,6 +326,12 @@ export interface IrrigationAdviceResponse {
   water_saving_tips: string[];
   sufficient_info: boolean;
   missing_fields: string[];
+  inputs_used?: Record<string, string | null | undefined>;
+  formula_method?: string | null;
+  calculated_estimate?: Record<string, number>;
+  assumptions?: string[];
+  limitations?: string[];
+  data_classification?: DataClassification;
 }
 
 export interface KnowledgeArticle {
@@ -320,6 +344,8 @@ export interface KnowledgeArticle {
   crops_applicable: string[];
   language_code: string;
   source: string;
+  source_url?: string;
+  data_classification?: DataClassification;
   updated_at: string;
 }
 
@@ -335,7 +361,40 @@ export interface GovernmentScheme {
   required_documents: string[];
   application_steps: string[];
   official_url: string;
+  source_url?: string;
+  verification_status?: string;
   last_verified: string;
+}
+
+export interface ServiceDiagnosticItem {
+  service_id: string;
+  service_name: string;
+  data_source: string;
+  connection_status: string;
+  last_successful_request?: string | null;
+  last_successful_data_update?: string | null;
+  last_error?: string | null;
+  api_response_status?: string | null;
+  cache_status: string;
+  records_retrieved: number;
+  extra_notes?: string | null;
+  updated_at: string;
+}
+
+export interface ServerBookmarkItem {
+  id: number;
+  item_id: string;
+  item_kind: "knowledge" | "scheme" | "disease";
+  title: string;
+  created_at: string;
+}
+
+export interface ServerSearchHistoryItem {
+  id: number;
+  feature: string;
+  query_text: string;
+  filters_json?: Record<string, unknown> | null;
+  created_at: string;
 }
 
 export interface UserAlertItem {

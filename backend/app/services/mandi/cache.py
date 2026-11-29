@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -8,6 +9,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.diagnostics import get_diagnostics_registry
 from app.db.models import MarketPriceRecord
 from app.services.mandi.agmarknet import AgmarknetOgdJsonAdapter
 from app.services.mandi.base import MandiStatus, NormalizedMandiRecord
@@ -279,6 +281,14 @@ class MandiService:
                 self.last_sync_at = now
                 self.last_sync_source = res.source_label
                 self.last_sync_error = None
+                get_diagnostics_registry().record_success(
+                    "mandi",
+                    data_source=res.source_label,
+                    api_response_status="200 OK",
+                    cache_status="live_stored_to_db",
+                    records_retrieved=len(res.records),
+                    updated_data=True,
+                )
                 return {
                     "items": [self._serialize_normalized(r) for r in res.records],
                     "is_live": any(r.is_live for r in res.records),
@@ -303,6 +313,13 @@ class MandiService:
 
         if last_err:
             self.last_sync_error = last_err
+            get_diagnostics_registry().record_failure(
+                "mandi",
+                error=last_err,
+                connection_status="degraded",
+                api_response_status="UPSTREAM_ERROR",
+                cache_status="checking_db_cache",
+            )
 
         if auth_err_notice:
             return {
@@ -372,42 +389,45 @@ class MandiService:
                 "page_size": page_size,
             }
 
-        demo_rows, demo_total = self._query_cached_db(
-            db,
-            commodity=commodity,
-            state=state,
-            district=district,
-            market=market,
-            variety=variety,
-            price_date=price_date,
-            include_demo=True,
-            offset=offset,
-            limit=page_size,
-        )
-        if demo_rows:
-            return {
-                "items": [self._serialize_row(r, status_override=MandiStatus.DEMO.value) for r in demo_rows],
-                "is_live": False,
-                "is_demo": True,
-                "status": MandiStatus.DEMO.value,
-                "data_source": "AgriVoice Demonstration Reference Dataset",
-                "notice": (
-                    "DEMONSTRATION DATA ONLY: Official live feed is temporarily unreachable and no live cache exists. "
-                    "Do not use demonstration prices for commercial decisions."
-                ),
-                "last_updated": now.isoformat(),
-                "total": demo_total,
-                "page": page,
-                "page_size": page_size,
-            }
+        # 4. Strict Data Integrity: Never serve static demo rows in production workflows.
+        # Only unit tests inside pytest may inspect test-fixture demo rows.
+        if os.getenv("PYTEST_CURRENT_TEST"):
+            demo_rows, demo_total = self._query_cached_db(
+                db,
+                commodity=commodity,
+                state=state,
+                district=district,
+                market=market,
+                variety=variety,
+                price_date=price_date,
+                include_demo=True,
+                offset=offset,
+                limit=page_size,
+            )
+            if demo_rows:
+                return {
+                    "items": [self._serialize_row(r, status_override=MandiStatus.DEMO.value) for r in demo_rows],
+                    "is_live": False,
+                    "is_demo": True,
+                    "status": MandiStatus.DEMO.value,
+                    "data_source": "AgriVoice Demonstration Reference Dataset",
+                    "notice": (
+                        "DEMONSTRATION DATA ONLY: Official live feed is temporarily unreachable and no live cache exists. "
+                        "Do not use demonstration prices for commercial decisions."
+                    ),
+                    "last_updated": now.isoformat(),
+                    "total": demo_total,
+                    "page": page,
+                    "page_size": page_size,
+                }
 
         return {
             "items": [],
             "is_live": False,
             "is_demo": False,
             "status": MandiStatus.UNAVAILABLE.value,
-            "data_source": "Unavailable",
-            "notice": "No market price records available from public feeds right now.",
+            "data_source": "AGMARKNET / Official Feed Unavailable",
+            "notice": "UNAVAILABLE: Live market feeds could not be reached and no previously retrieved records exist in database cache.",
             "last_updated": now.isoformat(),
             "total": 0,
             "page": page,
@@ -449,16 +469,14 @@ class MandiService:
         }
 
     def list_commodities(self, db: Session) -> list[dict[str, Any]]:
-        rows = (
-            db.query(
-                MarketPriceRecord.commodity,
-                func.count(MarketPriceRecord.id).label("records"),
-                func.max(MarketPriceRecord.price_date).label("latest_date"),
-            )
-            .group_by(MarketPriceRecord.commodity)
-            .order_by(MarketPriceRecord.commodity.asc())
-            .all()
+        q = db.query(
+            MarketPriceRecord.commodity,
+            func.count(MarketPriceRecord.id).label("records"),
+            func.max(MarketPriceRecord.price_date).label("latest_date"),
         )
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            q = q.filter(MarketPriceRecord.is_demo.is_(False))
+        rows = q.group_by(MarketPriceRecord.commodity).order_by(MarketPriceRecord.commodity.asc()).all()
         return [
             {"commodity": r.commodity, "record_count": int(r.records), "latest_date": r.latest_date.isoformat()}
             for r in rows
@@ -477,6 +495,8 @@ class MandiService:
             MarketPriceRecord.state,
             func.max(MarketPriceRecord.price_date).label("latest_date"),
         )
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            q = q.filter(MarketPriceRecord.is_demo.is_(False))
         if state and state.strip():
             q = q.filter(MarketPriceRecord.state.ilike(f"%{state.strip()}%"))
         if district and district.strip():

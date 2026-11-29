@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   BookOpen,
   Camera,
   CloudSun,
@@ -53,6 +54,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/irrigation", label: copy.irrigationTitle, icon: Droplets },
     { href: "/knowledge", label: copy.knowledgeTitle, icon: BookOpen },
     { href: "/schemes", label: copy.schemesTitle, icon: Landmark },
+    { href: "/diagnostics", label: "Live Data Monitor", icon: Activity },
   ];
 
   const isRouteActive = (href: string) =>

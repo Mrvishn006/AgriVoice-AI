@@ -64,6 +64,12 @@ class User(Base):
     password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    bookmarks: Mapped[list["UserBookmark"]] = relationship(
+        cascade="all, delete-orphan"
+    )
+    search_history: Mapped[list["UserSearchHistory"]] = relationship(
+        cascade="all, delete-orphan"
+    )
 
 
 class UserPreference(Base):
@@ -283,3 +289,25 @@ class UserNotificationPreference(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="notification_preferences")
+
+
+class UserBookmark(Base):
+    __tablename__ = "user_bookmarks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    item_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    item_kind: Mapped[str] = mapped_column(String(32), nullable=False)  # knowledge | scheme | disease
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class UserSearchHistory(Base):
+    __tablename__ = "user_search_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    feature: Mapped[str] = mapped_column(String(32), index=True, nullable=False)  # mandi | weather | knowledge | schemes
+    query_text: Mapped[str] = mapped_column(String(255), nullable=False)
+    filters_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

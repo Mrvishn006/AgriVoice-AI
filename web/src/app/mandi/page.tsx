@@ -2,13 +2,29 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { ArrowLeftRight, Mic, RefreshCw, Search, Volume2 } from "lucide-react";
-import { SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
+import { DataClassificationBadge, SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
 import { useAgri } from "@/context/AgriContext";
 import { agriApi } from "@/lib/api-client";
 import { findLanguageSpec, getUiCopy } from "@/lib/i18n";
 import { parseMandiVoiceQuery } from "@/lib/offline-engine";
 import { useBrowserSpeech } from "@/lib/speech";
-import type { MandiCompareResponse, MandiPriceResponse, MandiSourceStatusItem } from "@/lib/types";
+import type { DataClassification, MandiCompareResponse, MandiPriceResponse, MandiSourceStatusItem } from "@/lib/types";
+
+function mapMandiClassification(status: string, fromCache = false): DataClassification {
+  if (fromCache) return "CACHED HISTORICAL DATA";
+  switch (status) {
+    case "LIVE OFFICIAL DATA":
+    case "PUBLIC DATA":
+      return "LIVE API DATA";
+    case "CACHED":
+    case "HISTORICAL":
+      return "CACHED HISTORICAL DATA";
+    case "DEMO":
+      return "DEMONSTRATION DATA";
+    default:
+      return "UNAVAILABLE";
+  }
+}
 
 const CROP_FILTERS = ["All", "Cotton", "Paddy", "Chilli", "Wheat", "Tomato", "Maize"];
 const STATE_FILTERS: Array<[string, string]> = [
@@ -265,10 +281,17 @@ export default function MandiPage() {
       {errorMsg && <StatusNotice text={errorMsg} tone="error" />}
 
       {data && (
-        <StatusNotice
-          text={`${fromCache ? "CACHED" : data.status} — ${data.data_source}. ${data.notice}`}
-          tone={data.is_live && !fromCache ? "success" : "warning"}
-        />
+        <SectionCard className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <DataClassificationBadge classification={mapMandiClassification(data.status, fromCache)} />
+              <span className="text-xs font-bold">{data.data_source}</span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {data.notice} (Records: {data.total} • Last updated: {data.last_updated})
+            </p>
+          </div>
+        </SectionCard>
       )}
 
       {/* Mandi Comparison View */}

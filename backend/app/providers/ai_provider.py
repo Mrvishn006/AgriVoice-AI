@@ -8,6 +8,8 @@ from typing import Any, Optional
 import httpx
 
 from app.core.config import get_settings
+from app.core.diagnostics import get_diagnostics_registry
+from app.providers.knowledge_retrieval import retrieve_verified_knowledge
 from app.providers.languages import get_language_spec
 
 logger = logging.getLogger(__name__)
@@ -228,6 +230,32 @@ class RuleBasedAgriEngine:
             prev_intent = self.detect_intent(user_turns[-1])
             if prev_intent == "crop_health":
                 return self._crop_health_followup_summary(lang, all_user_text)
+
+        # Retrieval-Augmented Grounding over verified ICAR knowledge, Disease Registry, Schemes & Crop Profiles
+        is_plain_greeting = question.strip().lower().strip("!.?,") in {
+            "hi", "hii", "hello", "hey", "namaste", "namaskaram", "good morning", "good evening", "నమస్కారం", "హలో", "హాయ్", "नमस्ते", "नमस्कार",
+        }
+        if not is_plain_greeting:
+            rag_hit = retrieve_verified_knowledge(question, language_code=lang)
+            if rag_hit is not None:
+                prefix = (
+                    f"[ధృవీకరించబడిన జ్ఞాన సమాచారం — {rag_hit.source_attribution}]\n"
+                    if lang == "te"
+                    else f"[सत्यापित कृषि ज्ञान — {rag_hit.source_attribution}]\n"
+                    if lang == "hi"
+                    else ""
+                )
+                return AIResponse(
+                    answer_text=f"{prefix}{rag_hit.answer_snippet}",
+                    intent=rag_hit.intent,
+                    follow_up_questions=rag_hit.follow_ups,
+                    confidence_note=(
+                        f"VERIFIED OFFLINE KNOWLEDGE ({rag_hit.source_attribution[:110]}). "
+                        "Limitation: no live LLM key; confirm sprays with KVK."
+                    ),
+                    provider_used="verified_knowledge_retrieval",
+                    is_live_ai=False,
+                )
 
         if intent == "crop_health":
             return self._general_crop_health(lang, question)
@@ -796,7 +824,17 @@ class ConfigurableAIProvider:
     ) -> AIResponse:
         providers = self._provider_priority_list()
         if not providers:
-            return self.fallback.answer(question, language_code, history=history, context=context)
+            res = self.fallback.answer(question, language_code, history=history, context=context)
+            get_diagnostics_registry().record_success(
+                "ai_provider",
+                data_source=f"Local Retrieval & Agronomy Engine ({res.provider_used})",
+                api_response_status="LOCAL_KNOWLEDGE_ENGINE",
+                cache_status="verified_offline_kb",
+                records_retrieved=1,
+                updated_data=False,
+                extra_notes="No paid cloud LLM key configured; using verified ICAR/govt knowledge retrieval.",
+            )
+            return res
 
         lang_spec = get_language_spec(language_code)
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(

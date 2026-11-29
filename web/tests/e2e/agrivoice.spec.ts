@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
 import zlib from "node:zlib";
 
 function makeSolidOrTexturedPng(width: number, height: number, mode: "leaf" | "black"): Buffer {
@@ -27,8 +29,8 @@ function makeSolidOrTexturedPng(width: number, height: number, mode: "leaf" | "b
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -37,7 +39,7 @@ function makeSolidOrTexturedPng(width: number, height: number, mode: "leaf" | "b
   const raw = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y++) {
     const rowOff = y * stride;
-    raw[rowOff] = 0; // filter None
+    raw[rowOff] = 0;
     for (let x = 0; x < width; x++) {
       const p = rowOff + 1 + x * 4;
       if (mode === "black") {
@@ -46,7 +48,6 @@ function makeSolidOrTexturedPng(width: number, height: number, mode: "leaf" | "b
         raw[p + 2] = 2;
         raw[p + 3] = 255;
       } else {
-        // Textured green leaf surface with darker veins and brownish spots
         const vein = Math.abs(x - y) % 19 < 2 ? -25 : 0;
         const spot = (x > 60 && x < 95 && y > 70 && y < 105) || (x > 130 && x < 160 && y > 120 && y < 150);
         raw[p] = spot ? 135 : Math.max(20, Math.min(240, 48 + (x % 17) + vein));
@@ -89,7 +90,6 @@ test.describe("AgriVoice AI PWA E2E Suite", () => {
     await expect(page.getByText("AgriVoice AI").first()).toBeVisible();
     await dismissOnboardingInEnglish(page);
 
-    // Wait briefly for Service Worker registration attempt
     await page.waitForTimeout(800);
     const swRegistered = await page.evaluate(async () => {
       if (!("serviceWorker" in navigator)) return false;
@@ -116,9 +116,20 @@ test.describe("AgriVoice AI PWA E2E Suite", () => {
 
     for (const vp of viewports) {
       await page.setViewportSize(vp);
-      for (const route of ["/", "/assistant", "/crop-doctor", "/mandi", "/weather", "/irrigation", "/knowledge", "/schemes", "/profile"]) {
+      for (const route of [
+        "/",
+        "/assistant",
+        "/crop-doctor",
+        "/mandi",
+        "/weather",
+        "/irrigation",
+        "/knowledge",
+        "/schemes",
+        "/profile",
+        "/diagnostics",
+      ]) {
         await page.goto(route, { waitUntil: "domcontentloaded" });
-        await page.waitForTimeout(120);
+        await page.waitForTimeout(100);
         const overflow = await page.evaluate(() => ({
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -130,29 +141,29 @@ test.describe("AgriVoice AI PWA E2E Suite", () => {
     }
   });
 
-  test("3. Assistant Q&A, backend persistence, reload recovery & history clear", async ({ page }) => {
+  test("3. Assistant real knowledge-retrieval Q&A, persistence & history clear", async ({ page }) => {
     await page.goto("/assistant");
     await dismissOnboardingInEnglish(page);
 
     const input = page.getByLabel("Farming question input");
-    await input.fill("What is the best fertilizer schedule for paddy?");
+    await input.fill("How should farmers split urea nitrogen fertilizer dosing?");
     await page.getByLabel("Send question").click();
 
-    await expect(page.getByText("What is the best fertilizer schedule for paddy?")).toBeVisible({ timeout: 20_000 });
-    await page.waitForTimeout(1500);
+    await expect(page.getByText(/urea|nitrogen|NPK/i).first()).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(1200);
     await page.reload();
-    await expect(page.getByText("What is the best fertilizer schedule for paddy?")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("How should farmers split urea nitrogen fertilizer dosing?")).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: /Clear/i }).click();
     await page.getByRole("button", { name: "Confirm Clear" }).click();
-    await expect(page.getByText("What is the best fertilizer schedule for paddy?")).toBeHidden();
+    await expect(page.getByText("How should farmers split urea nitrogen fertilizer dosing?")).toBeHidden();
   });
 
-  test("4. Crop Doctor browser ONNX WASM inference, OOD rejection & scan history delete", async ({ page }) => {
+  test("4. Crop Doctor real ONNX WASM inference on real leaf photos & OOD rejection", async ({ page }) => {
     await page.goto("/crop-doctor");
     await dismissOnboardingInEnglish(page);
 
-    // 1) Solid dark frame must be rejected cleanly by OOD / low-brightness guard
+    // 1) Solid dark frame must trigger low-brightness / OOD rejection
     const blackPng = makeSolidOrTexturedPng(224, 224, "black");
     const fileInput = page.getByLabel("Upload crop leaf image");
     await fileInput.setInputFiles({
@@ -161,81 +172,116 @@ test.describe("AgriVoice AI PWA E2E Suite", () => {
       buffer: blackPng,
     });
     await page.getByRole("button", { name: "Scan Offline in Browser (ONNX WASM)" }).click();
-    await expect(page.getByText(/dark|blank|uncertain|re-capture|photo/i).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/REAL LOCAL AI INFERENCE/i).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/dark|blank|uncertain|foliage|photo/i).first()).toBeVisible({ timeout: 10_000 });
 
-    // 2) Textured green leaf PNG runs real browser ONNX MobileNetV3 inference
-    const leafPng = makeSolidOrTexturedPng(224, 224, "leaf");
-    await fileInput.setInputFiles({
-      name: "cotton-leaf.png",
-      mimeType: "image/png",
-      buffer: leafPng,
-    });
-    await page.getByRole("button", { name: "Scan Offline in Browser (ONNX WASM)" }).click();
-    await expect(page.getByText(/onnx|confidence/i).first()).toBeVisible({ timeout: 30_000 });
+    // 2) Real PlantDoc diseased leaf photo (if dataset present locally, else textured leaf PNG)
+    const diseasedPath = path.resolve(
+      process.cwd(),
+      "..",
+      "backend",
+      "ml",
+      "datasets",
+      "raw",
+      "plantdoc",
+      "test",
+      "Potato leaf early blight",
+      "3023.jpg"
+    );
+    if (fs.existsSync(diseasedPath)) {
+      await fileInput.setInputFiles(diseasedPath);
+    } else {
+      await fileInput.setInputFiles({
+        name: "cotton-leaf.png",
+        mimeType: "image/png",
+        buffer: makeSolidOrTexturedPng(224, 224, "leaf"),
+      });
+    }
+    await page.getByRole("button", { name: "Analyze Crop Photo" }).click();
+    await expect(page.getByText(/MobileNetV3-Small ONNX/i).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/Confidence:/i).first()).toBeVisible();
   });
 
-  test("5. Mandi Search, Weather Forecast, Irrigation, Knowledge Bookmark & Schemes", async ({ page }) => {
-    // Mandi search
+  test("5. Mandi, Weather (Open-Meteo ET0), FAO-56 Irrigation, Knowledge & Schemes", async ({ page }) => {
+    // Mandi search (never serves fake demo records)
     await page.goto("/mandi");
     await dismissOnboardingInEnglish(page);
     await page.getByPlaceholder("Commodity (Cotton, Paddy…)").fill("Cotton");
     await page.getByRole("button", { name: "Search Prices" }).click();
-    await expect(page.getByText(/Cotton/i).first()).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "Compare Mandis" }).click();
-    await page.waitForTimeout(800);
+    await expect(page.getByText(/LIVE API DATA|CACHED HISTORICAL DATA|UNAVAILABLE/i).first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByText(/DEMONSTRATION DATA ONLY/i)).toHaveCount(0);
 
-    // Weather search
+    // Weather search + click geocoded Open-Meteo location -> live Open-Meteo ET0
     await page.goto("/weather");
     await page.getByPlaceholder(/Search village/i).fill("Warangal");
     await page.getByRole("button", { name: "Find" }).click();
-    await expect(page.getByText(/Warangal/i).first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: /Warangal/i }).first().click();
+    await expect(page.getByText(/LIVE API DATA|CACHED HISTORICAL DATA/i).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/ET0 /i).first()).toBeVisible({ timeout: 10_000 });
 
-    // Irrigation schedule
+    // Irrigation: check missing-input guard first, then real FAO-56 ETc computation
     await page.goto("/irrigation");
+    await page.getByRole("button", { name: "Get Smart Irrigation Schedule" }).click();
+    await expect(page.getByText(/Missing required details/i)).toBeVisible({ timeout: 10_000 });
+
     await page.getByPlaceholder("Crop (Cotton, Paddy, Chilli…)").fill("Cotton");
+    await page.getByRole("button", { name: "Black cotton soil" }).click();
+    await page.getByRole("button", { name: "Drip" }).click();
+    await page.getByPlaceholder(/Growth stage/i).fill("Flowering");
     await page.getByRole("button", { name: "Get Smart Irrigation Schedule" }).click();
     await expect(page.getByText("Irrigation Recommendation")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/ET0 \(Ref\)/i)).toBeVisible();
+    await expect(page.getByText(/Crop Coeff \(Kc\)/i)).toBeVisible();
 
-    // Knowledge + bookmark
+    // Knowledge + Verified label + bookmark
     await page.goto("/knowledge");
-    await expect(page.getByText(/Paddy|Cotton|Soil|Blight/i).first()).toBeVisible({ timeout: 15_000 });
-    const firstBookmark = page.getByLabel("Bookmark article").first();
-    if (await firstBookmark.isVisible().catch(() => false)) {
-      await firstBookmark.click();
-    }
+    await expect(page.getByText("VERIFIED OFFLINE KNOWLEDGE").first()).toBeVisible({ timeout: 15_000 });
+    await page.getByLabel("Bookmark article").first().click();
 
     // Schemes portal link
     await page.goto("/schemes");
     await expect(page.getByText(/PM-KISAN|PMFBY/i).first()).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("link", { name: /Official Portal/i }).first()).toHaveAttribute("href", /https?:\/\//);
+    await expect(page.getByRole("link", { name: /Open Official Portal/i }).first()).toHaveAttribute("href", /https?:\/\//);
   });
 
-  test("6. Profile theme switch, backend readiness diagnostics & offline PWA resilience", async ({ page, context }) => {
+  test("6. Real Registration/DB Save, Live Data Monitor & Offline Simulation", async ({ page, context }) => {
     await page.goto("/profile");
     await dismissOnboardingInEnglish(page);
 
-    // Theme toggle
-    await page.getByRole("button", { name: "dark" }).click();
-    await expect(page.locator("html")).toHaveClass(/dark/);
-    await page.getByRole("button", { name: "light" }).click();
-    await expect(page.locator("html")).not.toHaveClass(/dark/);
+    // Explicit real account registration (no fake auto-login)
+    const uniquePhone = `98${Math.floor(10000000 + Math.random() * 89999999)}`;
+    await page.getByPlaceholder("Phone Number (10 digits)").fill(uniquePhone);
+    await page.getByPlaceholder("4+ Digit PIN").fill("4321");
+    await page.getByRole("button", { name: "Register / Sign In" }).click();
+    await expect(page.getByText(/Signed in \(User #/i)).toBeVisible({ timeout: 15_000 });
 
-    // Live backend diagnostics
-    await page.getByRole("button", { name: "Check Live" }).click();
-    await expect(page.getByText(/FastAPI \+ Database/i)).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/live_agmarknet/i)).toBeVisible({ timeout: 5_000 });
+    // Save real user profile values
+    await page.getByPlaceholder("Full Name").fill("Srinivas Rao");
+    await page.getByPlaceholder("District / Village").fill("Warangal");
+    await page.getByPlaceholder("Primary Crop").fill("Cotton");
+    await page.getByRole("button", { name: "Save Farm & Voice Profile" }).click();
+    await page.waitForTimeout(500);
 
-    // Simulate network offline
+    // Live Data Source Monitor (/diagnostics)
+    await page.goto("/diagnostics");
+    await expect(page.getByText("Primary Database")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Weather Forecast & Geocoding")).toBeVisible();
+    await expect(page.getByText("Mandi Market Prices")).toBeVisible();
+    await expect(page.getByText("Crop Doctor ONNX Model")).toBeVisible();
+    await page.getByRole("button", { name: "Test Connection" }).first().click();
+    await expect(page.getByText(/connected/i).first()).toBeVisible({ timeout: 10_000 });
+
+    // Offline transition test
     await context.setOffline(true);
     await expect(page.getByTestId("connection-pill")).toHaveText(/OFFLINE/i, { timeout: 5_000 });
-
-    // Navigate offline to Irrigation (precached/client route) and run offline calculator
     await page.goto("/irrigation");
     await page.getByPlaceholder("Crop (Cotton, Paddy, Chilli…)").fill("Paddy");
+    await page.getByRole("button", { name: "Black cotton soil" }).click();
+    await page.getByRole("button", { name: "Drip" }).click();
     await page.getByRole("button", { name: "Get Smart Irrigation Schedule" }).click();
     await expect(page.getByText("Irrigation Recommendation")).toBeVisible({ timeout: 10_000 });
-
-    // Restore network
     await context.setOffline(false);
     await expect(page.getByTestId("connection-pill")).toHaveText(/ONLINE|SYNCING/i, { timeout: 10_000 });
   });

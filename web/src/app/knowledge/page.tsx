@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Bookmark, RefreshCw, Search, Volume2 } from "lucide-react";
-import { SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
+import { DataClassificationBadge, SectionCard, SkeletonBlock, StatusNotice } from "@/components/UiPrimitives";
 import { useAgri } from "@/context/AgriContext";
 import { agriApi } from "@/lib/api-client";
 import { findLanguageSpec, getUiCopy } from "@/lib/i18n";
@@ -66,7 +66,13 @@ export default function KnowledgePage() {
       else next.delete(id);
       return next;
     });
-    showToast(saved ? "Saved for quick offline reading." : "Removed from bookmarks.", "info");
+    try {
+      if (saved) await agriApi.saveBookmarkToServer(id, kind, title);
+      else await agriApi.deleteBookmarkFromServer(kind, id);
+    } catch {
+      // Guest or offline: local IndexedDB bookmark still persists cleanly
+    }
+    showToast(saved ? "Saved to offline & profile bookmarks." : "Removed from bookmarks.", "info");
   };
 
   const visibleArticles =
@@ -129,9 +135,12 @@ export default function KnowledgePage() {
       {visibleArticles.map((art) => (
         <SectionCard key={art.id}>
           <div className="flex items-start justify-between gap-2">
-            <span className="text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
-              {art.category_label}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <DataClassificationBadge classification={art.data_classification || "VERIFIED OFFLINE KNOWLEDGE"} />
+              <span className="text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                {art.category_label}
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               {speech.ttsSupported && (
                 <button

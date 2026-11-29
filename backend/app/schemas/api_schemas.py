@@ -244,6 +244,9 @@ class CropDoctorResponse(BaseModel):
     recommend_expert: bool
     disclaimer: str
     provider_used: str
+    model_version: Optional[str] = "MobileNetV3-Small ONNX v1.0"
+    inference_mode: Optional[str] = None
+    image_metadata: dict[str, Any] = Field(default_factory=dict)
     is_live_ai: bool = False
     image_retained: bool = True
     image_quality_note: Optional[str] = None
@@ -341,6 +344,7 @@ class ForecastDay(BaseModel):
     temp_min_c: float
     rain_mm: float
     precipitation_probability_max_pct: Optional[float] = None
+    et0_mm: Optional[float] = None
     condition: str
 
 
@@ -485,6 +489,12 @@ class IrrigationAdviceResponse(BaseModel):
     water_saving_tips: list[str]
     sufficient_info: bool = True
     missing_fields: list[str] = Field(default_factory=list)
+    inputs_used: dict[str, Any] = Field(default_factory=dict)
+    formula_method: Optional[str] = None
+    calculated_estimate: dict[str, Any] = Field(default_factory=dict)
+    assumptions: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    data_classification: str = "VERIFIED OFFLINE KNOWLEDGE"
 
 
 # --- Farming Knowledge ---
@@ -498,6 +508,8 @@ class KnowledgeArticle(BaseModel):
     crops_applicable: list[str]
     language_code: str = "en"
     source: str = "ICAR / KVK Agricultural Extension Advisory"
+    source_url: str = "https://icar.org.in/"
+    data_classification: str = "VERIFIED OFFLINE KNOWLEDGE"
     updated_at: str = "2026-11-01"
 
 
@@ -514,4 +526,50 @@ class GovernmentScheme(BaseModel):
     required_documents: list[str]
     application_steps: list[str]
     official_url: str
+    source_url: Optional[str] = None
+    verification_status: Optional[str] = None
     last_verified: str
+
+
+# --- Bookmarks, Search History & Diagnostics ---
+class BookmarkCreateRequest(BaseModel):
+    item_id: str = Field(..., min_length=1, max_length=120)
+    item_kind: str = Field(..., pattern="^(knowledge|scheme|disease)$")
+    title: str = Field(..., min_length=1, max_length=255)
+
+
+class BookmarkItem(BaseModel):
+    id: int
+    item_id: str
+    item_kind: str
+    title: str
+    created_at: datetime
+
+
+class SearchHistoryCreateRequest(BaseModel):
+    feature: str = Field(..., pattern="^(mandi|weather|knowledge|schemes)$")
+    query_text: str = Field(..., min_length=1, max_length=255)
+    filters_json: Optional[dict[str, Any]] = None
+
+
+class SearchHistoryItem(BaseModel):
+    id: int
+    feature: str
+    query_text: str
+    filters_json: Optional[dict[str, Any]] = None
+    created_at: datetime
+
+
+class ServiceDiagnosticItem(BaseModel):
+    service_id: str
+    service_name: str
+    data_source: str
+    connection_status: str
+    last_successful_request: Optional[str] = None
+    last_successful_data_update: Optional[str] = None
+    last_error: Optional[str] = None
+    api_response_status: Optional[str] = None
+    cache_status: str
+    records_retrieved: int
+    extra_notes: Optional[str] = None
+    updated_at: str

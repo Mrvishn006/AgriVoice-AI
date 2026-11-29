@@ -257,6 +257,8 @@ def list_knowledge_articles(
             "crops_applicable": raw["crops_applicable"],
             "language_code": lang,
             "source": raw.get("source", "ICAR / State Agricultural University & KVK Extension Guidelines"),
+            "source_url": raw.get("source_url", "https://icar.org.in/"),
+            "data_classification": "VERIFIED OFFLINE KNOWLEDGE",
             "updated_at": raw.get("updated_at", "2026-11-01"),
         }
         localized.append((raw, art))

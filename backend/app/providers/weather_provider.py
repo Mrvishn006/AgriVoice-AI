@@ -8,6 +8,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.diagnostics import get_diagnostics_registry
 from app.db.models import WeatherRecord
 
 logger = logging.getLogger(__name__)
@@ -253,12 +254,28 @@ async def fetch_weather_with_cache(
         if fetched_at.tzinfo is None:
             fetched_at = fetched_at.replace(tzinfo=timezone.utc)
         if (now - fetched_at) < ttl:
-            return _unpack_cached_weather(cached, location_name, is_live=cached.is_live)
+            res = _unpack_cached_weather(cached, location_name, is_live=cached.is_live)
+            get_diagnostics_registry().record_success(
+                "weather",
+                data_source=res["data_source"],
+                api_response_status="CACHE_HIT",
+                cache_status="fresh_cache",
+                records_retrieved=len(res.get("forecast", [])),
+                updated_data=False,
+            )
+            return res
 
     if not _weather_breaker.allow_request():
         logger.warning("Weather circuit breaker is open; serving cache or failing fast.")
         if cached is not None:
             return _unpack_cached_weather(cached, location_name, is_live=False)
+        get_diagnostics_registry().record_failure(
+            "weather",
+            error="Circuit breaker cooldown active",
+            connection_status="degraded",
+            api_response_status="503",
+            cache_status="miss",
+        )
         raise RuntimeError(
             "Weather service is temporarily in cooldown after repeated upstream failures."
         )
@@ -271,7 +288,7 @@ async def fetch_weather_with_cache(
             "longitude": longitude,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,rain,precipitation,wind_speed_10m,wind_direction_10m,weather_code",
             "hourly": "temperature_2m,precipitation_probability,precipitation,weather_code",
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,et0_fao_evapotranspiration",
             "timezone": "Asia/Kolkata",
             "forecast_days": 5,
         }
@@ -322,6 +339,7 @@ async def fetch_weather_with_cache(
         t_min = daily.get("temperature_2m_min", [])
         p_sum = daily.get("precipitation_sum", [])
         p_prob = daily.get("precipitation_probability_max", [])
+        d_et0 = daily.get("et0_fao_evapotranspiration", [])
         d_codes = daily.get("weather_code", [])
 
         forecast = []
@@ -334,6 +352,7 @@ async def fetch_weather_with_cache(
                     "temp_min_c": float(t_min[idx]) if idx < len(t_min) else temp_c,
                     "rain_mm": float(p_sum[idx]) if idx < len(p_sum) and p_sum[idx] is not None else 0.0,
                     "precipitation_probability_max_pct": float(p_prob[idx]) if idx < len(p_prob) and p_prob[idx] is not None else None,
+                    "et0_mm": float(d_et0[idx]) if idx < len(d_et0) and d_et0[idx] is not None else None,
                     "condition": WMO_CODES.get(code, "Fair"),
                 }
             )
@@ -369,6 +388,15 @@ async def fetch_weather_with_cache(
         db.add(record)
         db.commit()
 
+        get_diagnostics_registry().record_success(
+            "weather",
+            data_source="Open-Meteo Live Weather API",
+            api_response_status="200 OK",
+            cache_status="live_stored_to_db",
+            records_retrieved=len(forecast),
+            updated_data=True,
+        )
+
         return {
             "location_name": location_name or loc_key,
             "latitude": latitude,
@@ -393,6 +421,13 @@ async def fetch_weather_with_cache(
     except Exception as exc:
         _weather_breaker.record_failure()
         logger.warning("Open-Meteo fetch failed (%s). Checking cached weather.", exc)
+        get_diagnostics_registry().record_failure(
+            "weather",
+            error=str(exc),
+            connection_status="degraded" if cached is not None else "offline",
+            api_response_status="UPSTREAM_ERROR",
+            cache_status="stale_cache_served" if cached is not None else "miss",
+        )
         if cached is not None:
             return _unpack_cached_weather(cached, location_name, is_live=False)
         raise RuntimeError(

@@ -168,4 +168,14 @@ def list_schemes(category: Optional[str] = None, query: Optional[str] = None) ->
             or q in s["summary"].lower()
             or q in s["category"].lower()
         ]
-    return items
+    return [
+        {
+            **s,
+            "source_url": s.get("source_url", s["official_url"]),
+            "verification_status": s.get(
+                "verification_status",
+                "VERIFIED OFFLINE KNOWLEDGE (Static official portal reference; verify live deadlines on official .gov.in URL)",
+            ),
+        }
+        for s in items
+    ]

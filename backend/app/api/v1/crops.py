@@ -1,7 +1,9 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_optional_current_user
 from app.db.database import get_db
 from app.db.models import CropInfo, User
 from app.schemas.api_schemas import CropInfoItem
@@ -11,7 +13,7 @@ router = APIRouter(prefix="/crops", tags=["Crop Information"])
 
 @router.get("", response_model=list[CropInfoItem])
 def list_crops(
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     rows = db.query(CropInfo).order_by(CropInfo.name_en.asc()).all()

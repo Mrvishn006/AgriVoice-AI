@@ -29,6 +29,9 @@ import type {
   NotificationPreferences,
   ProfileUpdateRequest,
   ReadinessResponse,
+  ServerBookmarkItem,
+  ServerSearchHistoryItem,
+  ServiceDiagnosticItem,
   UserAlertItem,
   UserPrefsSnapshot,
   UserProfile,
@@ -137,55 +140,27 @@ async function rawFetch<T>(
 
 export async function ensureAuthenticated(): Promise<UserPrefsSnapshot> {
   const prefs = await localDb.loadPrefs();
-  if (prefs.authToken) return prefs;
-
-  const base = resolveEffectiveBaseUrl(prefs.backendBaseUrl);
-  if (!isBrowserOnline() && !base.includes("127.0.0.1") && !base.includes("localhost")) {
-    throw new ApiError("Offline mode — authentication deferred until connectivity returns.", 0, "offline");
+  if (!prefs.authToken) {
+    throw new ApiError(
+      "Sign in on the Profile page to persist or sync personal records with MySQL.",
+      401,
+      "auth"
+    );
   }
+  return prefs;
+}
 
-  let phone = prefs.phoneNumber.trim();
-  if (phone.length < 8) {
-    phone = `9000${Math.floor(100000 + Math.random() * 900000)}`;
-    await localDb.savePrefs({ phoneNumber: phone });
-  }
-
+async function optionalAuthedFetch<T>(
+  path: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const prefs = await localDb.loadPrefs();
   try {
-    const reg = await rawFetch<AuthResponse>("/api/v1/auth/register", {
-      method: "POST",
-      token: "",
-      body: JSON.stringify({
-        phone_number: phone,
-        pin: "1234",
-        full_name: prefs.fullName || "Farmer",
-        preferred_language: prefs.preferredLanguage || "te",
-      }),
-    });
-    return localDb.savePrefs({
-      authToken: reg.access_token,
-      userId: reg.user_id,
-      fullName: reg.full_name,
-      phoneNumber: phone,
-      preferredLanguage: reg.preferred_language,
-      email: reg.email || "",
-      emailVerified: Boolean(reg.email_verified),
-    });
+    return await rawFetch<T>(path, { ...options, token: prefs.authToken || "" });
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) {
-      const loginRes = await rawFetch<AuthResponse>("/api/v1/auth/login", {
-        method: "POST",
-        token: "",
-        body: JSON.stringify({ phone_number: phone, pin: "1234" }),
-      });
-      return localDb.savePrefs({
-        authToken: loginRes.access_token,
-        userId: loginRes.user_id,
-        fullName: loginRes.full_name,
-        phoneNumber: phone,
-        preferredLanguage: loginRes.preferred_language,
-        email: loginRes.email || "",
-        emailVerified: Boolean(loginRes.email_verified),
-      });
+    if (err instanceof ApiError && err.status === 401 && prefs.authToken) {
+      await localDb.savePrefs({ authToken: "" });
+      return rawFetch<T>(path, { ...options, token: "" });
     }
     throw err;
   }
@@ -201,8 +176,6 @@ async function authedFetch<T>(
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       await localDb.savePrefs({ authToken: "" });
-      const refreshed = await ensureAuthenticated();
-      return rawFetch<T>(path, { ...options, token: refreshed.authToken });
     }
     throw err;
   }
@@ -262,9 +235,9 @@ export const agriApi = {
       state: p.state || "",
       latitude: p.latitude ?? null,
       longitude: p.longitude ?? null,
-      primaryCrop: p.primary_crops[0] || "Cotton",
-      soilType: p.soil_type || "Black cotton soil",
-      irrigationMethod: p.irrigation_method || "Drip",
+      primaryCrop: p.primary_crops[0] || "",
+      soilType: p.soil_type || "",
+      irrigationMethod: p.irrigation_method || "",
     });
     return p;
   },
@@ -296,14 +269,14 @@ export const agriApi = {
   },
 
   async getCrops(): Promise<CropInfoItem[]> {
-    return authedFetch<CropInfoItem[]>("/api/v1/crops");
+    return optionalAuthedFetch<CropInfoItem[]>("/api/v1/crops");
   },
 
   async getWeather(lat: number, lon: number, locationName?: string | null): Promise<CacheEnvelope<WeatherResponse>> {
     try {
       const q = new URLSearchParams({ lat: String(lat), lon: String(lon) });
       if (locationName) q.set("location_name", locationName);
-      const data = await authedFetch<WeatherResponse>(`/api/v1/weather?${q.toString()}`);
+      const data = await optionalAuthedFetch<WeatherResponse>(`/api/v1/weather?${q.toString()}`);
       const savedAt = await localDb.saveWeather(data);
       return { data, fromCache: false, cachedAtEpochMs: savedAt };
     } catch (err) {
@@ -321,7 +294,7 @@ export const agriApi = {
   },
 
   async geocodeLocation(query: string): Promise<GeocodedLocationItem[]> {
-    return authedFetch<GeocodedLocationItem[]>(`/api/v1/weather/geocode?query=${encodeURIComponent(query)}`);
+    return optionalAuthedFetch<GeocodedLocationItem[]>(`/api/v1/weather/geocode?query=${encodeURIComponent(query)}`);
   },
 
   async getMandiPrices(params: {
@@ -343,9 +316,12 @@ export const agriApi = {
       if (params.variety) qs.set("variety", params.variety);
       if (params.priceDate) qs.set("price_date", params.priceDate);
       if (params.refresh) qs.set("refresh", "true");
-      const data = await authedFetch<MandiPriceResponse>(`/api/v1/mandi/prices?${qs.toString()}`);
-      const savedAt = await localDb.saveMandi(key, data);
-      return { data, fromCache: false, cachedAtEpochMs: savedAt };
+      const data = await optionalAuthedFetch<MandiPriceResponse>(`/api/v1/mandi/prices?${qs.toString()}`);
+      if (data.items.length > 0 && !data.is_demo) {
+        const savedAt = await localDb.saveMandi(key, data);
+        return { data, fromCache: false, cachedAtEpochMs: savedAt };
+      }
+      return { data, fromCache: false };
     } catch (err) {
       const exact = await localDb.getMandi(key);
       if (exact) {
@@ -409,7 +385,7 @@ export const agriApi = {
     try {
       const qs = new URLSearchParams({ commodity });
       if (state) qs.set("state", state);
-      const data = await authedFetch<MandiCompareResponse>(`/api/v1/mandi/compare?${qs.toString()}`);
+      const data = await optionalAuthedFetch<MandiCompareResponse>(`/api/v1/mandi/compare?${qs.toString()}`);
       return { data, fromCache: false };
     } catch (err) {
       const pool = await localDb.getAllMandi();
@@ -447,16 +423,16 @@ export const agriApi = {
   },
 
   async getMandiSources(): Promise<MandiSourceStatusItem[]> {
-    return authedFetch<MandiSourceStatusItem[]>("/api/v1/mandi/sources");
+    return optionalAuthedFetch<MandiSourceStatusItem[]>("/api/v1/mandi/sources");
   },
 
   async getMandiCommodities(): Promise<MandiCommodityItem[]> {
-    return authedFetch<MandiCommodityItem[]>("/api/v1/mandi/commodities");
+    return optionalAuthedFetch<MandiCommodityItem[]>("/api/v1/mandi/commodities");
   },
 
   async getMandiMarkets(state?: string): Promise<MandiMarketItem[]> {
     const q = state ? `?state=${encodeURIComponent(state)}` : "";
-    return authedFetch<MandiMarketItem[]>(`/api/v1/mandi/markets${q}`);
+    return optionalAuthedFetch<MandiMarketItem[]>(`/api/v1/mandi/markets${q}`);
   },
 
   async askAssistant(
@@ -495,7 +471,7 @@ export const agriApi = {
           prevention_guidance: cropAnalysis.prevention_guidance,
         };
       }
-      const resp = await authedFetch<AssistantAskResponse>("/api/v1/assistant/ask", {
+      const resp = await optionalAuthedFetch<AssistantAskResponse>("/api/v1/assistant/ask", {
         method: "POST",
         body: JSON.stringify(payload),
       });
@@ -570,14 +546,17 @@ export const agriApi = {
       if (opts.symptoms?.trim()) form.append("symptoms", opts.symptoms.trim());
       if (opts.affectedArea?.trim()) form.append("affected_area", opts.affectedArea.trim());
       form.append("language_code", opts.languageCode);
-      const data = await authedFetch<CropDoctorResponse>("/api/v1/crop-doctor/analyze", {
+      const data = await optionalAuthedFetch<CropDoctorResponse>("/api/v1/crop-doctor/analyze", {
         method: "POST",
         body: form,
         timeoutMs: 30_000,
       });
       await localDb.saveCropAnalysis(data);
       return { data, fromCache: false };
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && (err.category === "validation" || err.category === "server")) {
+        throw err;
+      }
       const offlineRes = await analyzeImageInBrowserOnnx(file, {
         cropType: opts.cropType,
         cropAgeDays: opts.cropAgeDays,
@@ -587,7 +566,7 @@ export const agriApi = {
       return {
         data: offlineRes,
         fromCache: true,
-        cacheNotice: "Backend unavailable — analyzed locally via browser ONNX MobileNetV3 WASM.",
+        cacheNotice: "Backend unreachable — analyzed locally via Browser ONNX MobileNetV3 WASM.",
       };
     }
   },
@@ -617,7 +596,7 @@ export const agriApi = {
 
   async adviseIrrigation(req: IrrigationAdviceRequest): Promise<CacheEnvelope<IrrigationAdviceResponse>> {
     try {
-      const data = await authedFetch<IrrigationAdviceResponse>("/api/v1/irrigation/advise", {
+      const data = await optionalAuthedFetch<IrrigationAdviceResponse>("/api/v1/irrigation/advise", {
         method: "POST",
         body: JSON.stringify(req),
       });
@@ -628,7 +607,7 @@ export const agriApi = {
       return {
         data: offline,
         fromCache: true,
-        cacheNotice: `Estimated offline calculation (${err instanceof Error ? err.message : "offline"})`,
+        cacheNotice: `Calculated locally (${err instanceof Error ? err.message : "offline"})`,
       };
     }
   },
@@ -638,7 +617,7 @@ export const agriApi = {
       const qs = new URLSearchParams({ lang });
       if (category && category !== "all") qs.set("category", category);
       if (query?.trim()) qs.set("query", query.trim());
-      const list = await authedFetch<KnowledgeArticle[]>(`/api/v1/knowledge?${qs.toString()}`);
+      const list = await optionalAuthedFetch<KnowledgeArticle[]>(`/api/v1/knowledge?${qs.toString()}`);
       if ((!category || category === "all") && !query?.trim()) {
         await localDb.saveKnowledge(list);
       }
@@ -657,7 +636,7 @@ export const agriApi = {
         cacheNotice:
           cached.length > 0
             ? `Showing offline cached articles (${err instanceof Error ? err.message : "offline"})`
-            : "Showing bundled offline ICAR/KVK reference articles.",
+            : "VERIFIED OFFLINE KNOWLEDGE: Bundled ICAR/KVK reference articles.",
       };
     }
   },
@@ -667,7 +646,7 @@ export const agriApi = {
       const qs = new URLSearchParams();
       if (category && category !== "all") qs.set("category", category);
       if (query?.trim()) qs.set("query", query.trim());
-      const list = await authedFetch<GovernmentScheme[]>(`/api/v1/schemes?${qs.toString()}`);
+      const list = await optionalAuthedFetch<GovernmentScheme[]>(`/api/v1/schemes?${qs.toString()}`);
       if ((!category || category === "all") && !query?.trim()) {
         await localDb.saveSchemes(list);
       }
@@ -689,9 +668,47 @@ export const agriApi = {
         cacheNotice:
           cached.length > 0
             ? `Showing cached official schemes (${err instanceof Error ? err.message : "offline"})`
-            : "Showing bundled offline official scheme summaries.",
+            : "VERIFIED OFFLINE KNOWLEDGE: Bundled govt portal links (verify live deadlines on .gov.in).",
       };
     }
+  },
+
+  async getDiagnostics(): Promise<ServiceDiagnosticItem[]> {
+    return optionalAuthedFetch<ServiceDiagnosticItem[]>("/api/v1/diagnostics", { timeoutMs: 12000 });
+  },
+
+  async testDiagnosticService(serviceId: string): Promise<ServiceDiagnosticItem> {
+    return optionalAuthedFetch<ServiceDiagnosticItem>(`/api/v1/diagnostics/test/${encodeURIComponent(serviceId)}`, {
+      method: "POST",
+      timeoutMs: 18000,
+    });
+  },
+
+  async syncBookmarksFromServer(): Promise<ServerBookmarkItem[]> {
+    return authedFetch<ServerBookmarkItem[]>("/api/v1/profile/bookmarks");
+  },
+
+  async saveBookmarkToServer(itemId: string, itemKind: "knowledge" | "scheme" | "disease", title: string): Promise<void> {
+    const prefs = await localDb.loadPrefs();
+    if (!prefs.authToken) return;
+    await authedFetch("/api/v1/profile/bookmarks", {
+      method: "POST",
+      body: JSON.stringify({ item_id: itemId, item_kind: itemKind, title }),
+    });
+  },
+
+  async deleteBookmarkFromServer(itemKind: "knowledge" | "scheme" | "disease", itemId: string): Promise<void> {
+    const prefs = await localDb.loadPrefs();
+    if (!prefs.authToken) return;
+    await authedFetch(`/api/v1/profile/bookmarks/${itemKind}/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+  },
+
+  async getSearchHistory(): Promise<ServerSearchHistoryItem[]> {
+    return authedFetch<ServerSearchHistoryItem[]>("/api/v1/profile/search-history");
+  },
+
+  async clearSearchHistory(): Promise<void> {
+    await authedFetch("/api/v1/profile/search-history", { method: "DELETE" });
   },
 
   async syncAlerts(lat: number, lon: number, locationName: string): Promise<CacheEnvelope<UserAlertItem[]>> {

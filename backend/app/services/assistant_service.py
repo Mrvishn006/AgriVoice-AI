@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import uuid
 from typing import Any, Optional
 
@@ -17,7 +18,7 @@ class AssistantService:
     async def ask(
         self,
         db: Session,
-        user: User,
+        user: Optional[User],
         question: str,
         language_code: str,
         session_id: Optional[str] = None,
@@ -27,36 +28,40 @@ class AssistantService:
         sid = session_id or str(uuid.uuid4())
         lang_spec = get_language_spec(language_code)
 
-        # Load recent history in this session for multi-turn continuity
-        prior_rows = (
-            db.query(ConversationMessage)
-            .filter(
-                ConversationMessage.user_id == user.id,
-                ConversationMessage.session_id == sid,
+        history: list[dict[str, str]] = []
+        if user is not None:
+            prior_rows = (
+                db.query(ConversationMessage)
+                .filter(
+                    ConversationMessage.user_id == user.id,
+                    ConversationMessage.session_id == sid,
+                )
+                .order_by(ConversationMessage.created_at.asc())
+                .all()
             )
-            .order_by(ConversationMessage.created_at.asc())
-            .all()
-        )
-        history = [{"role": r.role, "message_text": r.message_text} for r in prior_rows]
+            history = [{"role": r.role, "message_text": r.message_text} for r in prior_rows]
 
-        # Save user message
-        user_msg = ConversationMessage(
-            user_id=user.id,
-            session_id=sid,
-            role="user",
-            language_code=lang_spec.code,
-            message_text=question.strip(),
-            input_mode=input_mode,
-        )
-        db.add(user_msg)
-        db.flush()
+            user_msg = ConversationMessage(
+                user_id=user.id,
+                session_id=sid,
+                role="user",
+                language_code=lang_spec.code,
+                message_text=question.strip(),
+                input_mode=input_mode,
+            )
+            db.add(user_msg)
+            db.flush()
 
-        context: dict[str, Any] = {
-            "district": user.district,
-            "state": user.state,
-            "primary_crops": user.preferences.primary_crops if user.preferences else [],
-            "soil_type": user.preferences.soil_type if user.preferences else None,
-        }
+        context: dict[str, Any] = (
+            {
+                "district": user.district,
+                "state": user.state,
+                "primary_crops": user.preferences.primary_crops if user.preferences else [],
+                "soil_type": user.preferences.soil_type if user.preferences else None,
+            }
+            if user is not None
+            else {}
+        )
         if extra_context:
             context["crop_analysis"] = extra_context
 
@@ -67,33 +72,36 @@ class AssistantService:
             context=context,
         )
 
-        bot_msg = ConversationMessage(
-            user_id=user.id,
-            session_id=sid,
-            role="assistant",
-            language_code=lang_spec.code,
-            message_text=ai_resp.answer_text,
-            input_mode=input_mode,
-            intent=ai_resp.intent,
-            follow_up_questions=ai_resp.follow_up_questions,
-            confidence_note=ai_resp.confidence_note,
-            provider_used=ai_resp.provider_used,
-        )
-        db.add(bot_msg)
-        db.commit()
-        db.refresh(bot_msg)
+        created_at = datetime.now(timezone.utc)
+        if user is not None:
+            bot_msg = ConversationMessage(
+                user_id=user.id,
+                session_id=sid,
+                role="assistant",
+                language_code=lang_spec.code,
+                message_text=ai_resp.answer_text,
+                input_mode=input_mode,
+                intent=(ai_resp.intent or "general")[:60],
+                follow_up_questions=ai_resp.follow_up_questions,
+                confidence_note=(ai_resp.confidence_note or "")[:250],
+                provider_used=(ai_resp.provider_used or "rule_based_agronomy")[:60],
+            )
+            db.add(bot_msg)
+            db.commit()
+            db.refresh(bot_msg)
+            created_at = bot_msg.created_at
 
         return {
             "session_id": sid,
             "language_code": lang_spec.code,
             "bcp47_locale": lang_spec.bcp47_locale,
-            "answer_text": bot_msg.message_text,
-            "intent": bot_msg.intent or "general",
-            "follow_up_questions": bot_msg.follow_up_questions or [],
-            "confidence_note": bot_msg.confidence_note or "",
-            "provider_used": bot_msg.provider_used or "rule_based_agronomy",
+            "answer_text": ai_resp.answer_text,
+            "intent": ai_resp.intent or "general",
+            "follow_up_questions": ai_resp.follow_up_questions or [],
+            "confidence_note": ai_resp.confidence_note or "",
+            "provider_used": ai_resp.provider_used or "rule_based_agronomy",
             "is_live_ai": ai_resp.is_live_ai,
-            "created_at": bot_msg.created_at,
+            "created_at": created_at,
         }
 
     @staticmethod

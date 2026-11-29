@@ -9,6 +9,7 @@ const PRECACHE_URLS = [
   "/knowledge",
   "/schemes",
   "/profile",
+  "/diagnostics",
   "/offline",
   "/manifest.webmanifest",
   "/icons/icon-192.svg",

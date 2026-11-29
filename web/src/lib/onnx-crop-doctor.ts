@@ -246,17 +246,34 @@ function buildOfflineSafeTriage(
   };
 }
 
-async function decodeFileTo224Rgba(file: File): Promise<{ rgba: Uint8ClampedArray; origW: number; origH: number }> {
+async function decodeFileTo224Rgba(
+  file: File
+): Promise<{ rgba: Uint8ClampedArray; origW: number; origH: number; format: string }> {
+  const MAX_BYTES = 10 * 1024 * 1024;
+  if (!file || file.size <= 0) {
+    throw new Error("Uploaded image file is empty.");
+  }
+  if (file.size > MAX_BYTES) {
+    throw new Error("Image exceeds maximum allowed size of 10 MB.");
+  }
+  const allowedMimes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+  if (file.type && !allowedMimes.includes(file.type.toLowerCase())) {
+    throw new Error(`Unsupported image format (${file.type}). Upload a valid JPEG, PNG, or WEBP leaf photo.`);
+  }
+
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("Could not decode uploaded image file."));
+      el.onerror = () => reject(new Error("Invalid or corrupted image file. Could not decode."));
       el.src = url;
     });
     const origW = img.naturalWidth || img.width;
     const origH = img.naturalHeight || img.height;
+    if (origW < 32 || origH < 32) {
+      throw new Error(`Image dimensions too small (${origW}x${origH}). Capture at least 32x32 pixels.`);
+    }
     const canvas = document.createElement("canvas");
     canvas.width = 224;
     canvas.height = 224;
@@ -264,7 +281,8 @@ async function decodeFileTo224Rgba(file: File): Promise<{ rgba: Uint8ClampedArra
     if (!ctx) throw new Error("Canvas 2D context unavailable.");
     ctx.drawImage(img, 0, 0, 224, 224);
     const data = ctx.getImageData(0, 0, 224, 224).data;
-    return { rgba: data, origW, origH };
+    const format = (file.type ? file.type.split("/")[1] : file.name.split(".").pop() || "IMAGE").toUpperCase();
+    return { rgba: data, origW, origH, format };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -277,14 +295,17 @@ export async function analyzeImageInBrowserOnnx(
   const { cropType, cropAgeDays = null, languageCode } = options;
   const cleanCrop = cropType?.trim() || null;
 
-  const { rgba, origW, origH } = await decodeFileTo224Rgba(file);
+  const { rgba, origW, origH, format } = await decodeFileTo224Rgba(file);
   const quality = inspectRgbaQuality(rgba, origW, origH);
   const lowFoliage = quality.greenPct < 2.5 && quality.yellowPct < 2.5;
   const darkOrOver = quality.meanLuma < 35 || quality.meanLuma > 240;
 
   const loaded = await ensureBrowserModelLoaded();
   if (!loaded || !cachedSession || !cachedLabels) {
-    return buildOfflineSafeTriage(cleanCrop, cropAgeDays, languageCode, quality.message, false);
+    throw new Error(
+      loadErrorMsg ||
+        "Crop Doctor ONNX model failed to load in browser. Ensure /ml/crop_doctor_model.onnx and /ort/ WASM assets are accessible, or use server-side inference."
+    );
   }
 
   const supportedSet = buildSupportedCropSet(cachedLabels.classes);
@@ -406,6 +427,14 @@ export async function analyzeImageInBrowserOnnx(
     recommend_expert: uncertain || !isHealthy,
     disclaimer: buildDisclaimer(languageCode),
     provider_used: "browser_onnx_mobilenetv3_wasm",
+    model_version: "MobileNetV3-Small ONNX v1.0 (35 classes, 15 crops; 63.53% held-out top-1)",
+    inference_mode: "REAL LOCAL AI INFERENCE (Browser ONNX Runtime Web WASM)",
+    image_metadata: {
+      format,
+      width: origW,
+      height: origH,
+      size_bytes: file.size,
+    },
     is_live_ai: false,
     image_retained: false,
     image_quality_note: `${quality.message}${lastInferMs != null ? ` ONNX runtime ${lastInferMs} ms.` : ""}`,

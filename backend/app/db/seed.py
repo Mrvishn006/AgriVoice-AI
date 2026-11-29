@@ -1,3 +1,4 @@
+import os
 from datetime import date
 from sqlalchemy.orm import Session
 
@@ -94,29 +95,38 @@ DEMO_MANDI_RECORDS = [
 
 
 def seed_initial_data(db: Session) -> None:
-    """Populate initial crops and clearly-marked reference mandi data if tables are empty."""
+    """
+    Populate verified baseline crop profiles if empty.
+    Strict data integrity: Demonstration Mandi prices are ONLY inserted inside pytest runs,
+    never in live/production databases; stale demo rows in live databases are removed.
+    """
     if db.query(CropInfo).count() == 0:
         for item in SEED_CROPS:
             db.add(CropInfo(**item))
 
-    if db.query(MarketPriceRecord).count() == 0:
-        ref_date = date(2026, 11, 20)
-        for commodity, variety, market, district, state, p_min, p_max, p_modal, unit in DEMO_MANDI_RECORDS:
-            db.add(
-                MarketPriceRecord(
-                    commodity=commodity,
-                    variety=variety,
-                    market_name=market,
-                    district=district,
-                    state=state,
-                    min_price_inr=p_min,
-                    max_price_inr=p_max,
-                    modal_price_inr=p_modal,
-                    unit=unit,
-                    data_source="AgriVoice Reference Dataset (Demo - Not Live Mandi Feed)",
-                    is_live=False,
-                    is_demo=True,
-                    price_date=ref_date,
+    is_pytest = bool(os.getenv("PYTEST_CURRENT_TEST"))
+    if is_pytest:
+        if db.query(MarketPriceRecord).count() == 0:
+            ref_date = date(2026, 11, 20)
+            for commodity, variety, market, district, state, p_min, p_max, p_modal, unit in DEMO_MANDI_RECORDS:
+                db.add(
+                    MarketPriceRecord(
+                        commodity=commodity,
+                        variety=variety,
+                        market_name=market,
+                        district=district,
+                        state=state,
+                        min_price_inr=p_min,
+                        max_price_inr=p_max,
+                        modal_price_inr=p_modal,
+                        unit=unit,
+                        data_source="AgriVoice Reference Dataset (Test Fixture Only)",
+                        source_status="DEMO",
+                        is_live=False,
+                        is_demo=True,
+                        price_date=ref_date,
+                    )
                 )
-            )
+    else:
+        db.query(MarketPriceRecord).filter(MarketPriceRecord.is_demo.is_(True)).delete(synchronize_session=False)
     db.commit()

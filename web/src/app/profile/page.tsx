@@ -1,14 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Activity, CheckCircle2, Database, LogOut, Moon, Server, Sun, Trash2 } from "lucide-react";
-import { SectionCard, StatusNotice } from "@/components/UiPrimitives";
+import Link from "next/link";
+import { Activity, Bookmark, CheckCircle2, Database, History, LogOut, Moon, Server, Sun, Trash2 } from "lucide-react";
+import { DataClassificationBadge, SectionCard, StatusNotice } from "@/components/UiPrimitives";
 import { useAgri } from "@/context/AgriContext";
 import { agriApi, normalizeBackendUrl } from "@/lib/api-client";
 import { CORE_LANGUAGES, getUiCopy } from "@/lib/i18n";
 import { localDb } from "@/lib/indexed-db";
 import { ensureBrowserModelLoaded, getBrowserModelStatus } from "@/lib/onnx-crop-doctor";
-import type { LanguageInfo, ReadinessResponse } from "@/lib/types";
+import type { LanguageInfo, ReadinessResponse, ServerBookmarkItem, ServerSearchHistoryItem } from "@/lib/types";
 
 export default function ProfilePage() {
   const { prefs, updatePrefsLocal, syncNow, pendingSyncCount, refreshConnectivity, showToast } = useAgri();
@@ -33,6 +34,8 @@ export default function ProfilePage() {
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
   const [diagError, setDiagError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [serverBookmarks, setServerBookmarks] = useState<ServerBookmarkItem[]>([]);
+  const [serverSearches, setServerSearches] = useState<ServerSearchHistoryItem[]>([]);
 
   useEffect(() => {
     setFullName(prefs.fullName);
@@ -52,6 +55,16 @@ export default function ProfilePage() {
     agriApi.getLanguages().then(setRemoteLanguages).catch(() => undefined);
     ensureBrowserModelLoaded().catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (prefs.authToken) {
+      agriApi.syncBookmarksFromServer().then(setServerBookmarks).catch(() => undefined);
+      agriApi.getSearchHistory().then(setServerSearches).catch(() => undefined);
+    } else {
+      setServerBookmarks([]);
+      setServerSearches([]);
+    }
+  }, [prefs.authToken]);
 
   const runDiagnostics = async () => {
     setDiagError(null);
@@ -342,6 +355,12 @@ export default function ProfilePage() {
         )}
 
         <div className="mt-3 flex flex-wrap gap-2">
+          <Link
+            href="/diagnostics"
+            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-800 px-3.5 py-1.5 text-xs font-bold text-white"
+          >
+            <Activity className="h-3.5 w-3.5" /> Open Live Data Source Monitor
+          </Link>
           <button
             type="button"
             onClick={async () => {
@@ -363,6 +382,69 @@ export default function ProfilePage() {
             Clear Offline Cache
           </button>
         </div>
+      </SectionCard>
+
+      {/* Saved Bookmarks & MySQL Search History */}
+      <SectionCard>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="inline-flex items-center gap-1.5 text-sm font-bold">
+            <Bookmark className="h-4 w-4 text-emerald-700" /> Saved Bookmarks & Search History (MySQL)
+          </h2>
+          <DataClassificationBadge classification={prefs.authToken ? "USER-PROVIDED DATA" : "UNAVAILABLE"} />
+        </div>
+        {!prefs.authToken ? (
+          <p className="mt-2 text-xs text-[var(--text-secondary)]">
+            Sign in above to persist and inspect server-side MySQL bookmarks, saved crops, and Mandi/Weather search history.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-3 text-xs">
+            <div>
+              <p className="font-bold">Synced Bookmarks ({serverBookmarks.length})</p>
+              {serverBookmarks.length === 0 ? (
+                <p className="text-[var(--text-secondary)]">No bookmarks saved to MySQL yet.</p>
+              ) : (
+                <ul className="mt-1 space-y-1">
+                  {serverBookmarks.slice(0, 6).map((b) => (
+                    <li key={b.id} className="rounded-xl bg-[var(--bg-muted)] px-2.5 py-1.5">
+                      [{b.item_kind}] {b.title}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <div className="flex items-center justify-between">
+                <p className="inline-flex items-center gap-1 font-bold">
+                  <History className="h-3.5 w-3.5" /> Recent Server Searches ({serverSearches.length})
+                </p>
+                {serverSearches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await agriApi.clearSearchHistory();
+                      setServerSearches([]);
+                      showToast("Search history cleared from database.", "success");
+                    }}
+                    className="text-[11px] font-bold text-red-600"
+                  >
+                    Clear History
+                  </button>
+                )}
+              </div>
+              {serverSearches.length === 0 ? (
+                <p className="text-[var(--text-secondary)]">No searches logged yet.</p>
+              ) : (
+                <ul className="mt-1 space-y-1">
+                  {serverSearches.slice(0, 6).map((s) => (
+                    <li key={s.id} className="rounded-xl bg-[var(--bg-muted)] px-2.5 py-1.5">
+                      [{s.feature}] {s.query_text} • {s.created_at.slice(0, 16).replace("T", " ")}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
       </SectionCard>
 
       {/* Privacy & Destructive Account Deletion */}

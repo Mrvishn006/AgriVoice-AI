@@ -1,7 +1,9 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_optional_current_user
 from app.db.database import get_db
 from app.db.models import User
 from app.schemas.api_schemas import IrrigationAdviceRequest, IrrigationAdviceResponse
@@ -13,7 +15,7 @@ router = APIRouter(prefix="/irrigation", tags=["Smart Irrigation Advisor"])
 @router.post("/advise", response_model=IrrigationAdviceResponse)
 async def advise_irrigation(
     payload: IrrigationAdviceRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     result = await compute_irrigation_advice(

@@ -6,6 +6,7 @@ from app.api.v1 import (
     auth,
     crop_doctor,
     crops,
+    diagnostics,
     email_routes,
     irrigation,
     knowledge,
@@ -30,3 +31,4 @@ api_router.include_router(mandi.router)
 api_router.include_router(irrigation.router)
 api_router.include_router(knowledge.router)
 api_router.include_router(schemes.router)
+api_router.include_router(diagnostics.router)

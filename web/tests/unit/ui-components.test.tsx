@@ -12,7 +12,7 @@ describe("Home Dashboard Component", () => {
       </AgriProvider>
     );
 
-    expect(await screen.findByText(/Cotton/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Set Crop & Location in Profile/i)).toBeInTheDocument();
     expect(screen.getByText("Mandi Highlight")).toBeInTheDocument();
     expect(screen.getAllByText(/Crop Doctor/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Weather/i).length).toBeGreaterThan(0);

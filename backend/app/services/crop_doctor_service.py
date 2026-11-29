@@ -8,6 +8,7 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.diagnostics import get_diagnostics_registry
 from app.db.models import CropAnalysisRecord, User
 from app.providers.ai_provider import ConfigurableAIProvider, VisionAnalysisResult
 from app.providers.languages import get_language_spec
@@ -202,6 +203,7 @@ def _sanitize_and_inspect_image(image_bytes: bytes) -> tuple[bytes, str, str, di
         ext,
         mime_type,
         {
+            "format": ext.upper(),
             "width": width,
             "height": height,
             "brightness": round(brightness, 1),
@@ -224,7 +226,7 @@ class CropDoctorService:
     async def analyze_upload(
         self,
         db: Session,
-        user: User,
+        user: Optional[User],
         image_bytes: bytes,
         original_filename: str,
         crop_type: Optional[str],
@@ -245,10 +247,11 @@ class CropDoctorService:
         except (UnidentifiedImageError, Exception) as exc:
             raise ValueError("Invalid image file. Please upload a valid JPEG or PNG crop photograph.") from exc
 
-        safe_name = f"user_{user.id}_{uuid.uuid4().hex}.{ext}"
+        uid_label = str(user.id) if user is not None else "guest"
+        safe_name = f"user_{uid_label}_{uuid.uuid4().hex}.{ext}"
         save_path: Path = self.settings.upload_path / safe_name
         stored_path = "[deleted_by_privacy_setting]"
-        if retain_image:
+        if retain_image and user is not None:
             save_path.write_bytes(clean_bytes)
             stored_path = str(save_path)
 
@@ -258,6 +261,23 @@ class CropDoctorService:
             crop_type=crop_type,
             quality_meta=quality_meta,
         )
+        if local_res.model_available:
+            get_diagnostics_registry().record_success(
+                "crop_doctor",
+                data_source="MobileNetV3-Small ONNX (Server ONNX Runtime)",
+                api_response_status="LOCAL_ONNX_INFERENCE",
+                cache_status="model_loaded",
+                records_retrieved=len(local_res.top_candidates),
+                updated_data=False,
+            )
+        else:
+            get_diagnostics_registry().record_failure(
+                "crop_doctor",
+                error="Local ONNX model file unavailable",
+                connection_status="degraded",
+                api_response_status="MODEL_UNAVAILABLE",
+                cache_status="missing_weights",
+            )
 
         vision_res: Optional[VisionAnalysisResult] = None
         top_candidates_payload = [
@@ -360,27 +380,33 @@ class CropDoctorService:
 
         disclaimer = DISCLAIMER_BY_LANG.get(lang_spec.code, DISCLAIMER_BY_LANG["en"])
 
-        record = CropAnalysisRecord(
-            user_id=user.id,
-            image_path=stored_path,
-            crop_type=effective_crop_type,
-            crop_age_days=crop_age_days,
-            reported_symptoms=symptoms,
-            affected_area=affected_area,
-            language_code=lang_spec.code,
-            possible_causes=vision_res.possible_causes,
-            confidence_level=vision_res.confidence_level,
-            confidence_score=vision_res.confidence_score,
-            follow_up_questions=vision_res.follow_up_questions,
-            safe_next_steps=next_steps,
-            prevention_guidance=vision_res.prevention_guidance,
-            recommend_expert=vision_res.recommend_expert,
-            disclaimer=disclaimer,
-            provider_used=vision_res.provider_used,
-        )
-        db.add(record)
-        db.commit()
-        db.refresh(record)
+        now_utc = datetime.now(timezone.utc)
+        analysis_id = 0
+        created_at = now_utc
+        if user is not None:
+            record = CropAnalysisRecord(
+                user_id=user.id,
+                image_path=stored_path,
+                crop_type=effective_crop_type,
+                crop_age_days=crop_age_days,
+                reported_symptoms=symptoms,
+                affected_area=affected_area,
+                language_code=lang_spec.code,
+                possible_causes=vision_res.possible_causes,
+                confidence_level=vision_res.confidence_level,
+                confidence_score=vision_res.confidence_score,
+                follow_up_questions=vision_res.follow_up_questions,
+                safe_next_steps=next_steps,
+                prevention_guidance=vision_res.prevention_guidance,
+                recommend_expert=vision_res.recommend_expert,
+                disclaimer=disclaimer,
+                provider_used=vision_res.provider_used,
+            )
+            db.add(record)
+            db.commit()
+            db.refresh(record)
+            analysis_id = record.id
+            created_at = record.created_at
 
         is_uncertain_final = bool(
             (not vision_res.is_live_ai and (local_res.is_uncertain or local_res.unsupported_crop or not local_res.model_available))
@@ -393,27 +419,41 @@ class CropDoctorService:
         )
 
         return {
-            "analysis_id": record.id,
-            "crop_type": record.crop_type,
-            "crop_age_days": record.crop_age_days,
-            "possible_causes": record.possible_causes,
+            "analysis_id": analysis_id,
+            "crop_type": effective_crop_type,
+            "crop_age_days": crop_age_days,
+            "possible_causes": vision_res.possible_causes,
             "top_candidates": top_candidates_payload,
-            "confidence_level": record.confidence_level,
-            "confidence_score": record.confidence_score,
+            "confidence_level": vision_res.confidence_level,
+            "confidence_score": vision_res.confidence_score,
             "is_uncertain": is_uncertain_final,
             "is_healthy": local_res.is_healthy if vision_res.provider_used == "local_onnx_mobilenetv3" else False,
             "unsupported_crop": local_res.unsupported_crop if not vision_res.is_live_ai else False,
             "uncertainty_reason": uncertainty_reason_final,
-            "follow_up_questions": record.follow_up_questions or [],
-            "safe_next_steps": record.safe_next_steps,
-            "prevention_guidance": record.prevention_guidance,
-            "recommend_expert": record.recommend_expert,
-            "disclaimer": record.disclaimer,
-            "provider_used": record.provider_used,
+            "follow_up_questions": vision_res.follow_up_questions or [],
+            "safe_next_steps": next_steps,
+            "prevention_guidance": vision_res.prevention_guidance,
+            "recommend_expert": vision_res.recommend_expert,
+            "disclaimer": disclaimer,
+            "provider_used": vision_res.provider_used,
+            "model_version": "MobileNetV3-Small ONNX v1.0 (35 classes, 15 crops; 63.53% held-out top-1)",
+            "inference_mode": (
+                "LIVE API DATA (Cloud Vision AI)"
+                if vision_res.is_live_ai
+                else "REAL LOCAL AI INFERENCE (Server ONNX Runtime)"
+                if vision_res.provider_used == "local_onnx_mobilenetv3"
+                else "UNVERIFIED TRIAGE (Local ONNX uncertain/OOD & no cloud vision key)"
+            ),
+            "image_metadata": {
+                "format": quality_meta.get("format"),
+                "width": quality_meta.get("width"),
+                "height": quality_meta.get("height"),
+                "size_bytes": len(image_bytes),
+            },
             "is_live_ai": vision_res.is_live_ai,
-            "image_retained": retain_image,
+            "image_retained": bool(retain_image and user is not None),
             "image_quality_note": quality_meta.get("quality_note"),
-            "created_at": record.created_at,
+            "created_at": created_at,
         }
 
     @staticmethod
