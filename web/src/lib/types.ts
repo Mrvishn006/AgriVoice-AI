@@ -77,6 +77,12 @@ export interface UserPrefsSnapshot {
   onboardingCompleted: boolean;
   autoSpeakResponses: boolean;
   voiceSpeed: number;
+  voiceId: string;
+  voiceVolume: number;
+  assistantMode: "auto" | "agriculture" | "general";
+  responseStyle: "short" | "balanced" | "detailed";
+  continuousConversation: boolean;
+  autoDetectLanguage: boolean;
   backendBaseUrl: string;
   district: string;
   state: string;
@@ -93,14 +99,56 @@ export interface UserPrefsSnapshot {
 export interface AssistantAskResponse {
   session_id: string;
   language_code: string;
+  detected_language?: string;
+  code_switched?: boolean;
   bcp47_locale: string;
   answer_text: string;
   intent: string;
+  assistant_mode_used?: string;
   follow_up_questions: string[];
   confidence_note: string;
   provider_used: string;
+  data_classification?: string;
+  sources?: string[];
   is_live_ai: boolean;
   created_at: string;
+}
+
+export interface VoiceProfileItem {
+  voice_id: string;
+  display_name: string;
+  language_code: string;
+  bcp47_locale: string;
+  gender: string;
+  accent: string;
+  tone_description: string;
+  default_pace: number;
+  sample_greeting: string;
+}
+
+export interface SpeechSynthesizeResponse {
+  audio_base64?: string | null;
+  mime_type?: string | null;
+  language_code: string;
+  voice_id: string;
+  provider_used: string;
+  is_available: boolean;
+  message: string;
+}
+
+export interface SpeechTranscribeResponse {
+  transcript: string;
+  detected_language: string;
+  confidence?: number | null;
+  provider_used: string;
+  is_available: boolean;
+}
+
+export interface ConversationSummarizeResponse {
+  summary: string;
+  message_count: number;
+  language_code: string;
+  provider_used: string;
 }
 
 export interface ConversationMessageItem {

@@ -52,7 +52,135 @@ SYNONYM_MAP: dict[str, list[str]] = {
     "insurance": ["pmfby", "scheme"],
     "loan": ["kcc", "credit", "scheme"],
     "subsidy": ["pmksy", "pm-kisan", "scheme"],
+    "ml": ["machine", "learning", "ai"],
+    "wifi": ["wi-fi", "mobile", "network", "internet"],
+    "wi-fi": ["wifi", "mobile", "network", "internet"],
+    "వై-ఫై": ["wifi", "mobile", "network"],
+    "మొబైల్లో": ["mobile", "wifi"],
+    "పనిచేయడం": ["troubleshooting", "wifi"],
+    "python": ["programming", "coding", "software"],
+    "code": ["programming", "python"],
+    "hacking": ["cybersecurity", "security", "password"],
+    "dairy": ["livestock", "cattle", "buffalo"],
+    "fish": ["aquaculture", "pond", "water"],
+    "organic": ["compost", "vermicompost", "natural"],
 }
+
+COMPANION_KNOWLEDGE_TOPICS = [
+    {
+        "id": "tech_machine_learning",
+        "intent": "general",
+        "keywords": ["machine", "learning", "ai", "model", "training", "algorithm", "ml"],
+        "source": "AgriVoice Verified Educational Reference (CS & AI Fundamentals)",
+        "en": (
+            "Machine learning is a branch of artificial intelligence where computers learn patterns directly from real examples "
+            "instead of relying only on hard-coded if-else rules. For instance, Crop Doctor learned from thousands of real leaf photographs "
+            "to estimate leaf diseases automatically. It starts with clean training data, adjusts weights during training, and is evaluated on unseen test examples."
+        ),
+        "te": (
+            "మెషిన్ లెర్నింగ్ అంటే కంప్యూటర్లు ప్రతి నియమాన్ని మనం రాయకుండానే, పాత ఉదాహరణల డేటా నుండి స్వయంగా నమూనాలను నేర్చుకునే టెక్నాలజీ. "
+            "ఉదాహరణకు మన Crop Doctor వేలాది ఆకు ఫోటోలను చూసి తెగులును గుర్తించడం నేర్చుకుంది. మీరు దీనిలో ఏ భాగాన్ని మరింత లోతుగా తెలుసుకోవాలనుకుంటున్నారు?"
+        ),
+        "hi": (
+            "मशीन लर्निंग आर्टिफिशियल इंटेलिजेंस की एक शाखा है जिसमें कंप्यूटर तय नियमों के बजाय असली उदाहरणों और डेटा से पैटर्न सीखते हैं — जैसे हमारी Crop Doctor हजारों पत्ती फोटो देखकर रोग पहचानती है।"
+        ),
+        "follow_ups_en": ["Want an example of supervised vs unsupervised learning?", "How does Crop Doctor's ONNX model work?"],
+        "follow_ups_te": ["Supervised learning గురించి చిన్న ఉదాహరణ చెప్పమంటారా?"],
+    },
+    {
+        "id": "tech_cybersecurity",
+        "intent": "general",
+        "keywords": ["cybersecurity", "cyber", "security", "phishing", "password", "otp", "scam", "malware", "hacking"],
+        "source": "NCERT / CERT-In Digital Safety & Cybersecurity Basics",
+        "en": (
+            "Cybersecurity means protecting phones, computers, online accounts, and data from theft or misuse. "
+            "Three habits prevent most problems: never share OTPs or bank PINs over calls or unknown links, use strong unique passwords with two-factor authentication, and keep apps updated only from official app stores."
+        ),
+        "te": (
+            "సైబర్ సెక్యూరిటీ అంటే మన ఫోన్, బ్యాంక్ ఖాతా మరియు వ్యక్తిగత డేటాను ఆన్‌లైన్ మోసాల నుండి రక్షించుకోవడం. "
+            "ముఖ్యంగా ఎప్పుడూ OTP లేదా PIN ఎవరితోనూ పంచుకోకూడదు, తెలియని లింక్‌లు క్లిక్ చేయకూడదు, మరియు బలమైన పాస్‌వర్డ్‌లతో 2-step verification వాడాలి."
+        ),
+        "hi": (
+            "साइबर सुरक्षा का मतलब अपने फोन, बैंक खाते और डेटा को ऑनलाइन धोखाधड़ी से बचाना है। कभी किसी के साथ OTP या PIN साझा न करें, अनजान लिंक न खोलें, और 2-फैक्टर सुरक्षा चालू रखें।"
+        ),
+        "follow_ups_en": ["How to spot fake banking/scheme SMS links?", "What makes a strong easy-to-remember password?"],
+        "follow_ups_te": ["నకిలీ SMS లింక్‌లను ఎలా గుర్తించాలో చెప్పమంటారా?"],
+    },
+    {
+        "id": "tech_wifi_troubleshooting",
+        "intent": "general",
+        "keywords": ["wifi", "wi-fi", "mobile", "internet", "network", "disconnect", "వై-ఫై", "మొబైల్లో", "పనిచేయడం"],
+        "source": "AgriVoice Everyday Tech Troubleshooting Guide",
+        "en": (
+            "If Wi-Fi isn't working on your phone, try these calm checks step by step: (1) Turn Airplane Mode ON for 10 seconds then OFF; "
+            "(2) Tap your Wi-Fi network -> 'Forget' and reconnect with the password; (3) Restart the Wi-Fi router and verify whether mobile data works; (4) Check if Private DNS or VPN is blocking connection."
+        ),
+        "te": (
+            "కంగారు పడకండి, చిన్నగా ఒకటొక్కటిగా చూద్దాం. మీ మొబైల్లో Wi-Fi పనిచేయకపోతే: "
+            "(1) Airplane mode 10 సెకన్లు ఆన్ చేసి మళ్లీ ఆఫ్ చేయండి; (2) Wi-Fi పేరు దగ్గర 'Forget network' చేసి పాస్‌వర్డ్ మళ్లీ ఇవ్వండి; "
+            "(3) మీ Wi-Fi రూటర్‌ను ఒకసారి రీస్టార్ట్ చేయండి; (4) VPN లేదా Private DNS ఆన్‌లో ఉంటే ఆపి పరీక్షించండి."
+        ),
+        "hi": (
+            "घबराएं नहीं, एक-एक करके जांच करते हैं: (1) फोन में Airplane mode 10 सेकंड ऑन करके बंद करें; (2) Wi-Fi नेटवर्क को 'Forget' करके दोबारा पासवर्ड से जोड़ें; (3) राउटर रीस्टार्ट करें और VPN बंद करके देखें।"
+        ),
+        "follow_ups_en": ["Does it show 'Connected without internet' or won't connect at all?"],
+        "follow_ups_te": ["'Connected, no internet' అని వస్తుందా లేక అసలు కనెక్ట్ అవ్వడం లేదా?"],
+    },
+    {
+        "id": "tech_programming_python",
+        "intent": "general",
+        "keywords": ["programming", "coding", "python", "javascript", "variable", "function", "loop", "software", "code"],
+        "source": "AgriVoice Educational Reference (Programming Basics)",
+        "en": (
+            "Programming is giving clear, step-by-step instructions to a computer. Core building blocks in languages like Python or JavaScript are: "
+            "variables (storing values), conditions (`if`/`else` decisions), loops (repeating tasks cleanly), and functions (reusable blocks of logic). Start with small daily scripts like automating calculations."
+        ),
+        "te": (
+            "ప్రోగ్రామింగ్ అంటే కంప్యూటర్‌కు స్పష్టమైన దశల వారీ ఆదేశాలు ఇవ్వడం. Python లేదా JavaScript వంటి భాషలలో variables, if-else నిర్ణయాలు, loops మరియు functions ముఖ్యమైన భాగాలు."
+        ),
+        "hi": (
+            "प्रोग्रामिंग का मतलब कंप्यूटर को साफ, क्रमवार निर्देश देना है। Python या JavaScript में variables, if-else शर्तें, loops और functions इसकी नींव हैं।"
+        ),
+        "follow_ups_en": ["Would you like a simple Python example?", "Are you learning for college, career, or a project?"],
+        "follow_ups_te": ["Python లో ఒక చిన్న ఉదాహరణ చూడమంటారా?"],
+    },
+    {
+        "id": "agri_organic_compost",
+        "intent": "cultivation",
+        "keywords": ["organic", "natural", "compost", "vermicompost", "jeevamrutham", "biofertilizer", "సేంద్రియ", "जैविक"],
+        "source": "ICAR National Centre for Organic Farming (NCOF) Guidelines",
+        "en": (
+            "Organic farming strengthens soil microbes and reduces chemical input costs. Key practices include well-decomposed vermicompost/FYM, "
+            "green manuring (dhaincha/sunhemp before flowering), crop rotation with pulses, and botanical/trap-based IPM."
+        ),
+        "te": (
+            "సేంద్రియ వ్యవసాయం వల్ల నేల సారం మరియు మిత్ర సూక్ష్మజీవులు పెరుగుతాయి. బాగా మాగిన వర్మీకంపోస్ట్, పచ్చిరొట్ట ఎరువులు (జీలుగ/జనుము), పంట మార్పిడి మరియు IPM పద్ధతులు ఎంతో మేలు చేస్తాయి."
+        ),
+        "hi": (
+            "जैविक खेती से मिट्टी के लाभकारी सूक्ष्मजीव बढ़ते हैं और लागत घटती है। वर्मीकम्पोस्ट, हरी खाद (ढैंचा/सनई), दलहन फसल चक्र और जैविक कीट प्रबंधन अपनाएं।"
+        ),
+        "follow_ups_en": ["Which crop are you planning to grow organically?"],
+        "follow_ups_te": ["మీరు ఏ పంటను సేంద్రియ పద్ధతిలో పండించాలనుకుంటున్నారు?"],
+    },
+    {
+        "id": "agri_livestock_aquaculture",
+        "intent": "cultivation",
+        "keywords": ["livestock", "dairy", "cow", "buffalo", "fodder", "goat", "aquaculture", "fish", "prawn", "pond"],
+        "source": "ICAR Animal Science & CIFA Aquaculture Extension Advisories",
+        "en": (
+            "For dairy/livestock, combine clean drinking water, balanced green + dry fodder + mineral mixture, dry housing ventilation, and scheduled FMD/HS vaccinations via your local veterinary officer. "
+            "For aquaculture ponds, monitor dissolved oxygen early morning, avoid overfeeding, and check pond water pH (7.5–8.5) with Fisheries/KVK guidance."
+        ),
+        "te": (
+            "పాడి పశువులకు శుభ్రమైన నీరు, పచ్చిగడ్డి + ఎండుగడ్డి + ఖనిజ లవణాలు మరియు సమయానికి టీకాలు ముఖ్యం. చేపల/రొయ్యల చెరువుల్లో ఉదయం పూట కరిగిన ఆక్సిజన్ (DO) మరియు నీటి pH (7.5–8.5) గమనిస్తూ ఉండాలి."
+        ),
+        "hi": (
+            "पशुपालन में साफ पानी, संतुलित हरा-सूखा चारा, खनिज मिश्रण और समय पर टीकाकरण आवश्यक है। मछली पालन में सुबह के समय घुलित ऑक्सीजन और पानी के pH (7.5–8.5) की जांच करें।"
+        ),
+        "follow_ups_en": ["Are you asking about dairy cattle/goats or fish/prawn pond care?"],
+        "follow_ups_te": ["మీరు పాడి పశువుల గురించా లేక చేపల చెరువు గురించా అడుగుతున్నారు?"],
+    },
+]
 
 
 def _tokenize(text: str) -> list[str]:
@@ -192,6 +320,24 @@ def retrieve_verified_knowledge(question: str, language_code: str = "en") -> Opt
                     intent="cultivation",
                     score=overlap + 1,
                     follow_ups=[f"Check irrigation schedule for {c['name_en']}", f"Common pests/diseases of {c['name_en']}"],
+                )
+            )
+
+    # 5. Verified General Knowledge & Specialized Agri Companion Topics
+    for item in COMPANION_KNOWLEDGE_TOPICS:
+        kw_set = set(item["keywords"])
+        overlap = len(q_set & kw_set)
+        if overlap >= 1:
+            ans = item.get(lang, item["en"])
+            fups = item.get(f"follow_ups_{lang}", item.get("follow_ups_en", []))
+            candidates.append(
+                RetrievalHit(
+                    title=item["id"].replace("_", " ").title(),
+                    answer_snippet=ans,
+                    source_attribution=item["source"],
+                    intent=item["intent"],
+                    score=overlap * 3 + 3,
+                    follow_ups=fups,
                 )
             )
 

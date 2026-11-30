@@ -61,3 +61,29 @@ body {
 .mic-pulse {
   animation: pulse-ring 1.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
 }
+
+@keyframes orb-breathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+
+@keyframes orb-speak-wave {
+  0%, 100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.orb-breathe {
+  animation: orb-breathe 3.4s ease-in-out infinite;
+}
+
+.orb-bar {
+  animation: orb-speak-wave 0.72s ease-in-out infinite;
+}

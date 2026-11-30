@@ -41,9 +41,15 @@ class Settings(BaseSettings):
     SARVAM_API_KEY: str = ""
 
     # Speech & Vision ML Provider Config
-    SPEECH_PROVIDER: str = "auto"  # auto | openai | sarvam | none
+    SPEECH_PROVIDER: str = "auto"  # auto | sarvam | azure | google | openai | elevenlabs | none
     SARVAM_TTS_MODEL: str = "bulbul:v2"
+    SARVAM_TTS_SPEAKER: str = "anushka"
     OPENAI_TTS_MODEL: str = "tts-1"
+    GOOGLE_TTS_API_KEY: str = ""
+    AZURE_SPEECH_KEY: str = ""
+    AZURE_SPEECH_REGION: str = "centralindia"
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_VOICE_ID: str = "EXAVITQu4vr4xnSDxMaL"
     HF_API_TOKEN: str = ""
     HF_PLANT_DISEASE_MODEL: str = "linkanjarad/mobilenet_v2_1.0_224-plant-disease-identification"
 

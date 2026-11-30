@@ -76,16 +76,40 @@ export function isSimpleGreeting(text: string): boolean {
   ].includes(clean);
 }
 
+export function detectClientLanguage(text: string, preferredLanguage = "auto"): "te" | "hi" | "en" {
+  const clean = (text || "").trim();
+  if (/[\u0C00-\u0C7F]{2,}/.test(clean)) return "te";
+  if (/[\u0900-\u097F]{2,}/.test(clean)) return "hi";
+  const pref = preferredLanguage.toLowerCase();
+  const tokens = clean.toLowerCase().split(/\W+/);
+  const tenglish = new Set([
+    "ela", "entha", "enti", "enduku", "panta", "neeru", "vari", "patti",
+    "dhara", "eruvulu", "aakulu", "pasupu", "eroju", "naku", "vachindi",
+  ]);
+  const tenglishHits = tokens.filter((t) => tenglish.has(t)).length;
+  if (pref === "te" || pref === "hi" || pref === "en") {
+    if (pref === "en" && tenglishHits >= 2) return "te";
+    return pref;
+  }
+  if (tenglishHits >= 1) return "te";
+  const hinglish = new Set(["kaise", "kitna", "kya", "fasal", "paani", "bhav", "mandi"]);
+  if (tokens.some((t) => hinglish.has(t))) return "hi";
+  return "en";
+}
+
 export function answerOfflineAgronomy(
   question: string,
   languageCode: string,
   sessionId: string,
-  cropAnalysis?: CropDoctorResponse | null
+  cropAnalysis?: CropDoctorResponse | null,
+  history?: Array<{ role: string; message_text: string }>
 ): AssistantAskResponse | null {
-  const lang = languageCode.toLowerCase();
+  const lang = detectClientLanguage(question, languageCode);
   const bcp = lang === "te" ? "te-IN" : lang === "hi" ? "hi-IN" : "en-IN";
   const nowIso = new Date().toISOString();
   const q = question.toLowerCase();
+  const recentAssistant = (history || []).filter((h) => h.role === "assistant").map((h) => h.message_text.toLowerCase()).join(" ");
+  const recentUser = (history || []).filter((h) => h.role === "user").map((h) => h.message_text.toLowerCase()).join(" ");
 
   if (cropAnalysis) {
     const cropName = cropAnalysis.crop_type || "Crop";
@@ -178,6 +202,59 @@ export function answerOfflineAgronomy(
     };
   }
 
+  const combinedAll = `${recentUser} ${q}`;
+  if (
+    (["paddy", "rice", "వరి", "धान"].some((k) => combinedAll.includes(k)) &&
+      ["yellow", "పసుపు", "पील", "older", "lower", "పాత", "క్రింది"].some((k) => q.includes(k))) ||
+    (["older", "lower", "పాత", "క్రింది", "bottom", "old"].some((k) => q.includes(k)) &&
+      recentAssistant.includes("paddy"))
+  ) {
+    const askedOlder = recentAssistant.includes("older") || recentAssistant.includes("పాత");
+    const hasWater = ["standing water", "waterlogged", "flooded", "stagnant", "drained", "నీరు నిలిచి"].some((k) => q.includes(k));
+    const hasOlder = ["older", "lower", "bottom", "పాత", "క్రింది"].some((k) => q.includes(k));
+    let ans: string;
+    let fups: string[];
+    if (!hasOlder && !askedOlder) {
+      ans =
+        lang === "te"
+          ? "పసుపు రంగు ముందుగా క్రింది పాత ఆకులపై ఉందా, లేక పైభాగపు లేత ఆకులపై ఉందా?"
+          : lang === "hi"
+            ? "क्या पीलापन पहले नीचे की पुरानी पत्तियों पर है या ऊपर की नई पत्तियों पर?"
+            : "First check leaf position — are the older lower paddy leaves turning yellow first, or the young top leaves?";
+      fups = ["Older lower leaves first", "Young top leaves first", "There is standing water"];
+    } else if (!hasWater) {
+      ans =
+        lang === "te"
+          ? "పాత ఆకులు పసుపుగా మారుతున్నాయంటే నత్రజని లోపం లేదా నీటి నిల్వ కావచ్చు. పొలంలో ఎక్కువ నీరు నిలిచి ఉందా? కాస్త నీరు వడకట్టి చూద్దాం."
+          : lang === "hi"
+            ? "पुरानी पत्तियों का पीला पड़ना नाइट्रोजन की कमी या पानी भराव का संकेत हो सकता है। क्या खेत में ज्यादा पानी रुका है?"
+            : "Since older lower paddy leaves are yellowing, nitrogen deficiency or stagnant root stress are the main possibilities. Is there standing waterlogged water in your field right now?";
+      fups = ["Yes, water stays stagnant", "Normal shallow water (2–3 cm)", "Scan a leaf in Crop Doctor"];
+    } else {
+      ans =
+        lang === "te"
+          ? "నీటి నిల్వ ఉన్నట్లయితే, 2–3 రోజులు అదనపు నీరు బయటకు వదలండి. తర్వాత స్థానిక KVK సూచన ప్రకారం ఆకు రంగు చార్ట్ ఆధారంగా ఎరువు వేయండి."
+          : lang === "hi"
+            ? "पानी भराव में पहले अतिरिक्त पानी निकालें और फिर KVK की सलाह अनुसार नाइट्रोजन की मात्रा तय करें।"
+            : "Because stagnant water is present alongside lower-leaf yellowing, drain excess water for 2–3 days so roots get oxygen, then confirm exact nitrogen split dosing with your local KVK.";
+      fups = ["Open Crop Doctor for leaf scan", "Check local weather forecast"];
+    }
+    return {
+      session_id: sessionId,
+      language_code: lang,
+      bcp47_locale: bcp,
+      answer_text: ans,
+      intent: "crop_health",
+      follow_up_questions: fups,
+      confidence_note: "VERIFIED OFFLINE KNOWLEDGE: ICAR Rice Leaf Color Chart & drainage guidance.",
+      provider_used: "offline_agronomy_engine",
+      assistant_mode_used: "agriculture",
+      data_classification: "VERIFIED OFFLINE KNOWLEDGE",
+      is_live_ai: false,
+      created_at: nowIso,
+    };
+  }
+
   if (["yellow", "పసుపు", "पील", "nitrogen", "urea", "spot", "మచ్చ"].some((k) => q.includes(k))) {
     const ans =
       lang === "te"
@@ -194,6 +271,88 @@ export function answerOfflineAgronomy(
       follow_up_questions: ["Are older lower leaves yellow or young top leaves?", "Scan a leaf in Crop Doctor"],
       confidence_note: "VERIFIED OFFLINE KNOWLEDGE: ICAR preliminary triage guidance; confirm chemical dosing with local KVK.",
       provider_used: "offline_agronomy_engine",
+      assistant_mode_used: "agriculture",
+      data_classification: "VERIFIED OFFLINE KNOWLEDGE",
+      is_live_ai: false,
+      created_at: nowIso,
+    };
+  }
+
+  if (["machine learning", "ai model", "neural"].some((k) => q.includes(k))) {
+    return {
+      session_id: sessionId,
+      language_code: lang,
+      bcp47_locale: bcp,
+      answer_text:
+        lang === "te"
+          ? "మెషిన్ లెర్నింగ్ అంటే ఉదాహరణలు, డేటా ద్వారా కంప్యూటర్ స్వయంగా నమూనాలను నేర్చుకోవడం — ఉదాహరణకు Crop Doctor ఆకుల మచ్చలను గుర్తించడం."
+          : "Machine learning teaches computers to learn patterns from example data instead of hand-coding every rule — just like Crop Doctor recognizing leaf symptoms from photos.",
+      intent: "general",
+      assistant_mode_used: "general",
+      data_classification: "VERIFIED OFFLINE KNOWLEDGE",
+      follow_up_questions: ["Give a Python example", "Explain neural networks simply"],
+      confidence_note: "VERIFIED OFFLINE KNOWLEDGE: Educational summary (connect online for deeper AI answers).",
+      provider_used: "offline_companion_knowledge",
+      is_live_ai: false,
+      created_at: nowIso,
+    };
+  }
+
+  if (["cybersecurity", "phishing", "password", "otp", "scam"].some((k) => q.includes(k))) {
+    return {
+      session_id: sessionId,
+      language_code: lang,
+      bcp47_locale: bcp,
+      answer_text:
+        lang === "te"
+          ? "సైబర్ భద్రత కోసం OTP లేదా బ్యాంక్ వివరాలు ఎవరితోనూ పంచుకోకండి, తెలియని లింక్‌లను క్లిక్ చేయకండి మరియు బలమైన పాస్‌వర్డ్ వాడండి."
+          : "Stay safe online: never share OTPs or PINs over phone or SMS, inspect sender links carefully before clicking, and enable two-factor authentication on important accounts.",
+      intent: "general",
+      assistant_mode_used: "general",
+      data_classification: "VERIFIED OFFLINE KNOWLEDGE",
+      follow_up_questions: ["How to check a suspicious SMS link?"],
+      confidence_note: "VERIFIED OFFLINE KNOWLEDGE: Digital safety guide.",
+      provider_used: "offline_companion_knowledge",
+      is_live_ai: false,
+      created_at: nowIso,
+    };
+  }
+
+  if (["wifi", "wi-fi", "slow internet", "router"].some((k) => q.includes(k))) {
+    return {
+      session_id: sessionId,
+      language_code: lang,
+      bcp47_locale: bcp,
+      answer_text:
+        lang === "te"
+          ? "ఫోన్ Wi-Fi నెమ్మదిగా ఉంటే Airplane Mode ఆన్/ఆఫ్ చేసి చూడండి, రౌటర్‌కు దగ్గరగా వెళ్ళండి, మరియు అదనపు యాప్ డౌన్‌లోడ్‌లు ఆపండి."
+          : "For slow mobile Wi-Fi: toggle Airplane Mode for 10 seconds, move closer to the router or switch between 2.4 GHz and 5 GHz bands, and pause background downloads.",
+      intent: "general",
+      assistant_mode_used: "general",
+      data_classification: "VERIFIED OFFLINE KNOWLEDGE",
+      follow_up_questions: ["Still slow after restarting router?"],
+      confidence_note: "VERIFIED OFFLINE KNOWLEDGE: Connectivity troubleshooting guide.",
+      provider_used: "offline_companion_knowledge",
+      is_live_ai: false,
+      created_at: nowIso,
+    };
+  }
+
+  if (["python", "dictionary", "coding", "programming", "loop"].some((k) => q.includes(k))) {
+    return {
+      session_id: sessionId,
+      language_code: lang,
+      bcp47_locale: bcp,
+      answer_text:
+        lang === "te"
+          ? "పైథాన్‌లో dictionary కీ–విలువ (key–value) జతలను నిల్వ చేస్తుంది, ఉదాహరణకు {'crop': 'Paddy', 'water_mm': 50}. దీనివల్ల సమాచారం వేగంగా పొందవచ్చు."
+          : "In Python, a dictionary stores fast key–value pairs like `crop = {'name': 'Paddy', 'days': 45}`. Look up values cleanly with `crop.get('name')` so missing keys won't crash.",
+      intent: "general",
+      assistant_mode_used: "general",
+      data_classification: "VERIFIED OFFLINE KNOWLEDGE",
+      follow_up_questions: ["Explain Python lists vs dictionaries"],
+      confidence_note: "VERIFIED OFFLINE KNOWLEDGE: Programming reference.",
+      provider_used: "offline_companion_knowledge",
       is_live_ai: false,
       created_at: nowIso,
     };

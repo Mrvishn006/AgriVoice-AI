@@ -156,23 +156,42 @@ class SendAppNotificationRequest(BaseModel):
 # --- Assistant / Voice ---
 class AssistantAskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
-    language_code: str = Field(default="en", max_length=16)
+    language_code: str = Field(default="auto", max_length=16)
     session_id: Optional[str] = Field(default=None, max_length=64)
     input_mode: str = Field(default="voice", pattern="^(voice|text)$")
+    assistant_mode: str = Field(default="auto", pattern="^(auto|agriculture|general)$")
+    response_style: str = Field(default="balanced", pattern="^(short|balanced|detailed)$")
     crop_context: Optional[dict[str, Any]] = None
 
 
 class AssistantAskResponse(BaseModel):
     session_id: str
     language_code: str
+    detected_language: str = "en"
+    code_switched: bool = False
     bcp47_locale: str
     answer_text: str
     intent: str
+    assistant_mode_used: str = "agriculture"
     follow_up_questions: list[str]
     confidence_note: str
     provider_used: str
+    data_classification: str = "VERIFIED OFFLINE KNOWLEDGE"
+    sources: list[str] = Field(default_factory=list)
     is_live_ai: bool = False
     created_at: datetime
+
+
+class ConversationSummarizeRequest(BaseModel):
+    session_id: Optional[str] = Field(default=None, max_length=64)
+    language_code: str = Field(default="en", max_length=16)
+
+
+class ConversationSummarizeResponse(BaseModel):
+    summary: str
+    message_count: int
+    language_code: str
+    provider_used: str
 
 
 class ConversationItem(BaseModel):
@@ -198,14 +217,26 @@ class SpeechTranscribeResponse(BaseModel):
 
 
 class SpeechSynthesizeRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=2000)
+    text: str = Field(..., min_length=1, max_length=3000)
     language_code: str = Field(default="en", max_length=16)
+    voice_id: str = Field(default="vani_warm_te", max_length=64)
+    speaking_rate: float = Field(default=0.95, ge=0.6, le=1.5)
+
+
+class VoiceProfileItem(BaseModel):
+    voice_id: str
+    display_name: str
+    gender: str = "female"
+    accent: str
+    primary_languages: list[str]
+    description: str
 
 
 class SpeechSynthesizeResponse(BaseModel):
     audio_base64: Optional[str] = None
     mime_type: Optional[str] = None
     language_code: str
+    voice_id: str = "vani_warm_te"
     provider_used: str
     is_available: bool
     message: str

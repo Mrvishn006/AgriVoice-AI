@@ -285,4 +285,36 @@ test.describe("AgriVoice AI PWA E2E Suite", () => {
     await context.setOffline(false);
     await expect(page.getByTestId("connection-pill")).toHaveText(/ONLINE|SYNCING/i, { timeout: 10_000 });
   });
+
+  test("7. Next-Gen Female Voice Companion Orb, Language Detection, Paddy Follow-up & General AI", async ({ page }) => {
+    await page.goto("/assistant");
+    await dismissOnboardingInEnglish(page);
+
+    await expect(page.getByText("Vani — AgriVoice AI Companion")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-voice-state="IDLE"]')).toBeVisible();
+
+    // Open Voice Settings & inspect female personas
+    await page.getByRole("button", { name: /Voice Settings/i }).click();
+    await expect(page.getByText(/Female Voice Persona/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Test Voice" })).toBeVisible();
+
+    // Multi-turn Paddy yellowing dialogue
+    const input = page.getByLabel("Farming question input");
+    await input.fill("My paddy leaves are turning yellow.");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/older/i).first()).toBeVisible({ timeout: 15_000 });
+
+    await input.fill("Older leaves");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/water|drainage|nitrogen/i).first()).toBeVisible({ timeout: 15_000 });
+
+    // General companion knowledge (Machine Learning)
+    await input.fill("Explain machine learning simply");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/patterns|data|Crop Doctor/i).first()).toBeVisible({ timeout: 15_000 });
+
+    // Conversation Summarize button
+    await page.getByRole("button", { name: /Summarize/i }).click();
+    await expect(page.getByText("Conversation Summary")).toBeVisible({ timeout: 10_000 });
+  });
 });

@@ -11,6 +11,7 @@ import type {
   AuthResponse,
   CacheEnvelope,
   ConversationMessageItem,
+  ConversationSummarizeResponse,
   CropDoctorResponse,
   CropInfoItem,
   EmailActionResponse,
@@ -32,9 +33,12 @@ import type {
   ServerBookmarkItem,
   ServerSearchHistoryItem,
   ServiceDiagnosticItem,
+  SpeechSynthesizeResponse,
+  SpeechTranscribeResponse,
   UserAlertItem,
   UserPrefsSnapshot,
   UserProfile,
+  VoiceProfileItem,
   WeatherResponse,
 } from "./types";
 
@@ -440,9 +444,32 @@ export const agriApi = {
     languageCode: string,
     sessionId: string,
     inputMode: "voice" | "text",
-    cropAnalysis?: CropDoctorResponse | null
+    cropAnalysisOrOpts?:
+      | CropDoctorResponse
+      | null
+      | {
+          cropAnalysis?: CropDoctorResponse | null;
+          assistantMode?: "auto" | "agriculture" | "general";
+          responseStyle?: "short" | "balanced" | "detailed";
+          clientHistory?: Array<{ role: string; message_text: string }>;
+        }
   ): Promise<CacheEnvelope<AssistantAskResponse>> {
     const trimmed = question.trim();
+    const opts =
+      cropAnalysisOrOpts && "analysis_id" in cropAnalysisOrOpts
+        ? { cropAnalysis: cropAnalysisOrOpts }
+        : (cropAnalysisOrOpts as
+            | {
+                cropAnalysis?: CropDoctorResponse | null;
+                assistantMode?: "auto" | "agriculture" | "general";
+                responseStyle?: "short" | "balanced" | "detailed";
+                clientHistory?: Array<{ role: string; message_text: string }>;
+              }
+            | undefined) || {};
+    const cropAnalysis = opts.cropAnalysis ?? null;
+    const assistantMode = opts.assistantMode || "auto";
+    const responseStyle = opts.responseStyle || "balanced";
+
     const userMsg: ConversationMessageItem = {
       id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       session_id: sessionId,
@@ -461,15 +488,23 @@ export const agriApi = {
         language_code: languageCode,
         session_id: sessionId,
         input_mode: inputMode,
+        assistant_mode: assistantMode,
+        response_style: responseStyle,
       };
-      if (cropAnalysis) {
-        payload.crop_context = {
-          crop_type: cropAnalysis.crop_type || "Crop",
-          confidence_level: cropAnalysis.confidence_level,
-          possible_causes: cropAnalysis.possible_causes,
-          safe_next_steps: cropAnalysis.safe_next_steps,
-          prevention_guidance: cropAnalysis.prevention_guidance,
-        };
+      if (cropAnalysis || (opts.clientHistory && opts.clientHistory.length > 0)) {
+        const cropCtx: Record<string, unknown> = cropAnalysis
+          ? {
+              crop_type: cropAnalysis.crop_type || "Crop",
+              confidence_level: cropAnalysis.confidence_level,
+              possible_causes: cropAnalysis.possible_causes,
+              safe_next_steps: cropAnalysis.safe_next_steps,
+              prevention_guidance: cropAnalysis.prevention_guidance,
+            }
+          : {};
+        if (opts.clientHistory && opts.clientHistory.length > 0) {
+          cropCtx.client_history = opts.clientHistory.slice(-10);
+        }
+        payload.crop_context = cropCtx;
       }
       const resp = await optionalAuthedFetch<AssistantAskResponse>("/api/v1/assistant/ask", {
         method: "POST",
@@ -489,7 +524,13 @@ export const agriApi = {
       });
       return { data: resp, fromCache: false };
     } catch (err) {
-      const localResp = answerOfflineAgronomy(trimmed, languageCode, sessionId, cropAnalysis);
+      const localResp = answerOfflineAgronomy(
+        trimmed,
+        languageCode,
+        sessionId,
+        cropAnalysis,
+        opts.clientHistory
+      );
       if (localResp) {
         await localDb.addConversation({
           id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -512,6 +553,229 @@ export const agriApi = {
         input_mode: inputMode,
       });
       throw err;
+    }
+  },
+
+  async askAssistantStream(
+    question: string,
+    languageCode: string,
+    sessionId: string,
+    inputMode: "voice" | "text",
+    opts?: {
+      cropAnalysis?: CropDoctorResponse | null;
+      assistantMode?: "auto" | "agriculture" | "general";
+      responseStyle?: "short" | "balanced" | "detailed";
+      clientHistory?: Array<{ role: string; message_text: string }>;
+      onChunk?: (chunkText: string, accumulated: string) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<CacheEnvelope<AssistantAskResponse>> {
+    const trimmed = question.trim();
+    const prefs = await localDb.loadPrefs();
+    const baseUrl = resolveEffectiveBaseUrl(prefs.backendBaseUrl);
+    if (!isBrowserOnline() && !baseUrl.includes("127.0.0.1") && !baseUrl.includes("localhost")) {
+      return this.askAssistant(trimmed, languageCode, sessionId, inputMode, opts);
+    }
+
+    const userMsg: ConversationMessageItem = {
+      id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      session_id: sessionId,
+      role: "user",
+      language_code: languageCode,
+      message_text: trimmed,
+      input_mode: inputMode,
+      follow_up_questions: [],
+      created_at: new Date().toISOString(),
+    };
+    await localDb.addConversation(userMsg);
+
+    try {
+      const payload: Record<string, unknown> = {
+        question: trimmed,
+        language_code: languageCode,
+        session_id: sessionId,
+        input_mode: inputMode,
+        assistant_mode: opts?.assistantMode || "auto",
+        response_style: opts?.responseStyle || "balanced",
+      };
+      if (opts?.cropAnalysis || (opts?.clientHistory && opts.clientHistory.length > 0)) {
+        const cropCtx: Record<string, unknown> = opts?.cropAnalysis
+          ? {
+              crop_type: opts.cropAnalysis.crop_type || "Crop",
+              confidence_level: opts.cropAnalysis.confidence_level,
+              possible_causes: opts.cropAnalysis.possible_causes,
+              safe_next_steps: opts.cropAnalysis.safe_next_steps,
+              prevention_guidance: opts.cropAnalysis.prevention_guidance,
+            }
+          : {};
+        if (opts?.clientHistory && opts.clientHistory.length > 0) {
+          cropCtx.client_history = opts.clientHistory.slice(-10);
+        }
+        payload.crop_context = cropCtx;
+      }
+
+      const buildHeaders = (tok: string) => {
+        const h = new Headers({
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        });
+        if (tok) h.set("Authorization", `Bearer ${tok}`);
+        return h;
+      };
+
+      let res = await fetch(`${baseUrl}/api/v1/assistant/ask/stream`, {
+        method: "POST",
+        headers: buildHeaders(prefs.authToken || ""),
+        body: JSON.stringify(payload),
+        signal: opts?.signal,
+      });
+      if (res.status === 401 && prefs.authToken) {
+        await localDb.savePrefs({ authToken: "" });
+        res = await fetch(`${baseUrl}/api/v1/assistant/ask/stream`, {
+          method: "POST",
+          headers: buildHeaders(""),
+          body: JSON.stringify(payload),
+          signal: opts?.signal,
+        });
+      }
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let accumulated = "";
+      let finalMeta: AssistantAskResponse | null = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const evt = JSON.parse(line.slice(6)) as {
+              type?: string;
+              text?: string;
+              payload?: AssistantAskResponse;
+            };
+            if (evt.type === "chunk" && evt.text) {
+              accumulated = accumulated ? `${accumulated} ${evt.text}` : evt.text;
+              opts?.onChunk?.(evt.text, accumulated);
+            } else if (evt.type === "meta" && evt.payload) {
+              finalMeta = evt.payload;
+            }
+          } catch {
+            // Ignore partial JSON frame
+          }
+        }
+      }
+
+      if (!finalMeta) {
+        throw new Error("Stream ended before metadata frame.");
+      }
+
+      await localDb.addConversation({
+        id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        session_id: finalMeta.session_id,
+        role: "assistant",
+        language_code: finalMeta.language_code,
+        message_text: finalMeta.answer_text,
+        input_mode: inputMode,
+        intent: finalMeta.intent,
+        follow_up_questions: finalMeta.follow_up_questions,
+        confidence_note: finalMeta.confidence_note,
+        created_at: finalMeta.created_at,
+      });
+      return { data: finalMeta, fromCache: false };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      const localResp = answerOfflineAgronomy(
+        trimmed,
+        languageCode,
+        sessionId,
+        opts?.cropAnalysis ?? null,
+        opts?.clientHistory
+      );
+      if (localResp) {
+        await localDb.addConversation({
+          id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          session_id: localResp.session_id,
+          role: "assistant",
+          language_code: localResp.language_code,
+          message_text: localResp.answer_text,
+          input_mode: inputMode,
+          intent: localResp.intent,
+          follow_up_questions: localResp.follow_up_questions,
+          confidence_note: localResp.confidence_note,
+          created_at: localResp.created_at,
+        });
+        return { data: localResp, fromCache: true, cacheNotice: localResp.confidence_note };
+      }
+      throw err;
+    }
+  },
+
+  async summarizeAssistant(
+    sessionId: string,
+    languageCode: string
+  ): Promise<ConversationSummarizeResponse> {
+    return optionalAuthedFetch<ConversationSummarizeResponse>("/api/v1/assistant/summarize", {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId, language_code: languageCode }),
+    });
+  },
+
+  async getVoiceProfiles(): Promise<VoiceProfileItem[]> {
+    return optionalAuthedFetch<VoiceProfileItem[]>("/api/v1/voice/voices");
+  },
+
+  async synthesizeVoiceAudio(
+    text: string,
+    languageCode: string,
+    voiceId: string,
+    speakingRate = 0.96
+  ): Promise<SpeechSynthesizeResponse> {
+    return optionalAuthedFetch<SpeechSynthesizeResponse>("/api/v1/voice/synthesize", {
+      method: "POST",
+      body: JSON.stringify({
+        text,
+        language_code: languageCode,
+        voice_id: voiceId,
+        speaking_rate: speakingRate,
+      }),
+    });
+  },
+
+  async transcribeVoiceAudio(
+    audioBlob: Blob,
+    languageCode: string
+  ): Promise<SpeechTranscribeResponse> {
+    const fd = new FormData();
+    fd.append("audio", audioBlob, "voice_query.webm");
+    fd.append("language_code", languageCode);
+    return optionalAuthedFetch<SpeechTranscribeResponse>("/api/v1/voice/transcribe", {
+      method: "POST",
+      body: fd,
+    });
+  },
+
+  async getAssistantHistory(limit = 60): Promise<ConversationMessageItem[]> {
+    try {
+      const remote = await authedFetch<ConversationMessageItem[]>(
+        `/api/v1/assistant/history?limit=${limit}`
+      );
+      for (const item of remote) {
+        await localDb.addConversation(item);
+      }
+      return remote;
+    } catch {
+      return localDb.getConversations();
     }
   },
 

@@ -23,6 +23,9 @@ class AIResponse:
     confidence_note: str
     provider_used: str
     is_live_ai: bool = False
+    assistant_mode_used: str = "agriculture"
+    data_classification: str = "VERIFIED OFFLINE KNOWLEDGE"
+    sources: list[str] | None = None
 
 
 @dataclass
@@ -39,18 +42,22 @@ class VisionAnalysisResult:
     identified_crop: Optional[str] = None
 
 
-SYSTEM_PROMPT_TEMPLATE = """You are AgriVoice AI, a trusted, respectful Indian agricultural companion helping farmers.
-Respond in {language_name} ({language_code}) using simple, spoken-friendly language that is easy to understand when read aloud.
-RULES:
-1. If a symptom can have multiple causes (e.g. yellow leaves on cotton, wilting, spots), DO NOT make an unsupported single diagnosis. First explain the common possibilities briefly and ask 1-3 clear follow-up questions (crop age/stage, leaf pattern—old lower vs young top leaves, soil drainage/waterlogging, recent rain/fertilizer, pests on underside).
-2. NEVER recommend unverified chemical pesticide dosages or brand names. Give safe cultural/IPM guidance and advise contacting a local Krishi Vigyan Kendra (KVK) or agriculture officer for chemical dosing.
-3. Keep paragraphs short and clear so Text-to-Speech reads them naturally.
-4. Always maintain language consistency: reply strictly in {language_name}.
-5. Return STRICT JSON with keys:
+SYSTEM_PROMPT_TEMPLATE = """You are Vani, the original AgriVoice AI female voice companion — a warm, calm, friendly, and knowledgeable Indian companion helping farmers and learners across agriculture, science, technology, programming, cybersecurity, education, and everyday life.
+Persona & Voice Cadence:
+- Speak naturally with a warm, reassuring, friend-like Indian tone (never robotic, never imitating any real celebrity).
+- Vary greetings naturally ("Hi! ఎలా ఉన్నారు?", "Don't worry, let's walk through this step by step.") and NEVER repeat "How can I help you?" mechanically after every reply.
+- Respond in natural, conversational {language_name} ({language_code}) matching the user's language or code-switching style (natural Telugu/Tenglish/Hindi/English — never clunky literal translation).
+- Mode requested: {assistant_mode}. Answer length style: {response_style} (short = 2 crisp sentences for quick voice playback; detailed = clear structured guidance; balanced = concise conversational paragraphs).
+
+Safety & Data Integrity Rules:
+1. For crop health symptoms (like yellowing leaves or spots), do NOT jump to a single unsupported diagnosis or ask questions the user already answered in earlier turns. Ask targeted follow-ups one or two at a time (leaf age/position, waterlogging, crop stage, undersides) and invite a daylight Crop Doctor photo.
+2. NEVER invent fertilizer amounts, pesticide chemical dosages, prices, or weather values. If live_mandi or live_weather context is unavailable, state that honestly and suggest checking official KVKs or live feeds.
+3. Keep sentences smooth and punctuation-clean so female neural Text-to-Speech sounds expressive and unhurried.
+4. Return STRICT JSON with keys:
    "answer_text": string,
    "intent": one of ["crop_health", "weather", "irrigation", "market_price", "fertilizer", "cultivation", "govt_scheme", "general"],
-   "follow_up_questions": list of 0 to 4 short strings in {language_name},
-   "confidence_note": short string explaining uncertainty or basis of advice.
+   "follow_up_questions": list of 0 to 3 short strings in {language_name},
+   "confidence_note": short string (<180 chars) naming sources or uncertainty.
 """
 
 
@@ -91,7 +98,7 @@ class RuleBasedAgriEngine:
             return "irrigation"
         if any(k in q for k in ["weather", "whether", "wether", "rain", "wind", "temp", "forecast", "వాతావరణం", "వర్షం", "मौसम", "बारिश"]):
             return "weather"
-        if any(k in q for k in ["price", "mandi", "rate", "market", "cotton price", "ధర", "మార్కెట్", "మండి", "भाव", "मंडी", "बाजार"]):
+        if any(k in q for k in ["price", "mandi", "rate", "market", "cotton price", "dhara", "bhav", "quintal", "ధర", "మార్కెట్", "మండి", "भाव", "मंडी", "बाजार"]):
             return "market_price"
         if any(k in q for k in ["fertiliz", "fertliz", "urea", "dap", "npk", "manure", "ఎరువు", "యూరియా", "खाद", "यूरिया"]):
             return "fertilizer"
@@ -179,6 +186,7 @@ class RuleBasedAgriEngine:
         lang = get_language_spec(language_code).code
         q = question.lower()
         hist = history or []
+        intent = self.detect_intent(question)
 
         crop_ctx = (context or {}).get("crop_analysis")
         if isinstance(crop_ctx, dict) and crop_ctx:
@@ -212,17 +220,150 @@ class RuleBasedAgriEngine:
                 is_live_ai=False,
             )
 
-        # Multi-turn conversation state inspection for crop health / cotton yellowing
+        # Live retrieved Mandi / Weather grounding before static fallback
+        live_mandi = (context or {}).get("live_mandi")
+        if isinstance(live_mandi, dict) and intent == "market_price":
+            items = live_mandi.get("items") or []
+            src = live_mandi.get("data_source", "AGMARKNET")
+            ts = str(live_mandi.get("last_updated", ""))[:16]
+            st = live_mandi.get("status", "UNAVAILABLE")
+            if items:
+                top = items[0]
+                ans = (
+                    f"{top['commodity']} తాజా మండి ధర ({top['market_name']}, {top['state']} — {top['price_date']}): క్వింటాలుకు మోడల్ ధర ₹{int(round(top['modal_price_inr']))} (కనిష్ట ₹{int(round(top['min_price_inr']))} – గరిష్ట ₹{int(round(top['max_price_inr']))}). మూలం: {src}."
+                    if lang == "te"
+                    else f"{top['commodity']} का मंडी भाव ({top['market_name']}, {top['state']} — {top['price_date']}): मॉडल ₹{int(round(top['modal_price_inr']))}/क्विंटल (न्यूनतम ₹{int(round(top['min_price_inr']))}, अधिकतम ₹{int(round(top['max_price_inr']))})।"
+                    if lang == "hi"
+                    else f"Latest retrieved Mandi price for {top['commodity']} at {top['market_name']}, {top['state']} ({top['price_date']}): Modal ₹{int(round(top['modal_price_inr']))}/quintal (Min ₹{int(round(top['min_price_inr']))}, Max ₹{int(round(top['max_price_inr']))}). Source: {src}."
+                )
+                return AIResponse(
+                    answer_text=ans,
+                    intent="market_price",
+                    follow_up_questions=["Compare other mandis for this commodity?", "Check another district market?"],
+                    confidence_note=f"Grounded in {st} from {src} (updated {ts}).",
+                    provider_used="live_mandi_tool",
+                    is_live_ai=False,
+                    data_classification="LIVE API DATA" if live_mandi.get("is_live") else "CACHED HISTORICAL DATA",
+                    sources=[src],
+                )
+            ans_unavail = (
+                f"క్షమించండి, ఈ ఫిల్టర్‌కు ప్రస్తుతం లైవ్ మండి ధరలు అందుబాటులో లేవు ({live_mandi.get('notice', 'UNAVAILABLE')}). నేను నకిలీ ధరలు చూపించను — కాసేపయ్యాక మండి విభాగంలో Refresh చేసి చూడండి."
+                if lang == "te"
+                else f"माफ़ करें, इस समय इस फसल/मंडी के लिए लाइव भाव उपलब्ध नहीं हैं ({live_mandi.get('notice', 'UNAVAILABLE')})। मैं अनुमानित भाव नहीं बनाऊँगी — कृपया कुछ देर बाद मंडी पेज पर जांचें।"
+                if lang == "hi"
+                else f"Right now I could not fetch verified live mandi records for that query ({live_mandi.get('notice', 'UNAVAILABLE')}). I never invent market prices — you can try Refresh Official Feed on the Mandi tab shortly."
+            )
+            return AIResponse(
+                answer_text=ans_unavail,
+                intent="market_price",
+                follow_up_questions=["Open Mandi Prices to search all commodities?"],
+                confidence_note=f"Live AGMARKNET status: {st} (verified {ts}).",
+                provider_used="live_mandi_tool",
+                is_live_ai=False,
+                data_classification="UNAVAILABLE",
+                sources=[src],
+            )
+
+        live_weather = (context or {}).get("live_weather")
+        if isinstance(live_weather, dict) and intent in ("weather", "irrigation"):
+            if live_weather.get("available") or live_weather.get("temperature_c") is not None:
+                d0 = (live_weather.get("forecast") or [{}])[0]
+                loc = live_weather.get("location_name", "your area")
+                temp = live_weather.get("temperature_c")
+                hum = live_weather.get("humidity_pct")
+                rain = live_weather.get("rainfall_mm", 0)
+                prob = live_weather.get("precipitation_probability_pct")
+                ans = (
+                    f"{loc} లో ప్రస్తుత వాతావరణం: {temp}°C ({live_weather.get('condition')}), గాలి తేమ {hum}%, వర్షం {rain} mm"
+                    + (f" (వర్షపు అవకాశం {prob}%)" if prob is not None else "")
+                    + ". పిచికారీ చేయడానికి గాలి వేగాన్ని ఒకసారి గమనించండి."
+                    if lang == "te"
+                    else f"{loc} का ताज़ा मौसम: {temp}°C ({live_weather.get('condition')}), नमी {hum}%, बारिश {rain} mm।"
+                    if lang == "hi"
+                    else f"Current weather in {loc}: {temp}°C ({live_weather.get('condition')}), humidity {hum}%, rainfall {rain} mm"
+                    + (f", rain chance {prob}%" if prob is not None else "")
+                    + (f", tomorrow's outlook: {d0.get('condition')}." if d0 else ".")
+                )
+                return AIResponse(
+                    answer_text=ans,
+                    intent=intent,
+                    follow_up_questions=["Want an FAO-56 irrigation schedule for your crop?", "Check 5-day forecast?"],
+                    confidence_note=f"Grounded in {live_weather.get('data_source', 'Open-Meteo')} ({str(live_weather.get('last_updated', ''))[:16]}).",
+                    provider_used="live_weather_tool",
+                    is_live_ai=False,
+                    data_classification="LIVE API DATA" if live_weather.get("is_live") else "CACHED HISTORICAL DATA",
+                    sources=[str(live_weather.get("data_source", "Open-Meteo API"))],
+                )
+
+        # Multi-turn conversation state inspection for leaf yellowing (Cotton & Paddy & Crops)
         user_turns = [h["message_text"].lower() for h in hist if h.get("role") == "user"]
         all_user_text = " ".join(user_turns + [q])
         assistant_turns = [h["message_text"].lower() for h in hist if h.get("role") == "assistant"]
         all_assistant_text = " ".join(assistant_turns)
 
         has_cotton = any(k in all_user_text for k in ["cotton", "పత్తి", "कपास"])
+        has_paddy = any(k in all_user_text for k in ["paddy", "rice", "వరి", "धान"])
         has_yellow = any(k in all_user_text for k in ["yellow", "పసుపు", "पील"])
 
         if has_cotton and has_yellow:
             return self._cotton_yellow_multiturn(lang, all_user_text, all_assistant_text, q)
+
+        if has_paddy and has_yellow:
+            has_leaf_pos = any(k in all_user_text for k in ["lower", "older", "old", "upper", "new", "top", "కింది", "పాత", "పై", "పురాన", "नीचे", "ऊपर"])
+            has_water = any(k in all_user_text for k in ["standing", "wet", "waterlog", "drain", "dry", "నీరు", "నిలవ", "पानी", "भराव"])
+            if not has_leaf_pos:
+                ans = (
+                    "సరే, ఒకటొక్కటిగా చూద్దాం. మీ వరి పంటలో కింది పాత ఆకులు ముందుగా పసుపు రంగులోకి మారుతున్నాయా, లేక కొత్తగా వచ్చే పై ఆకులా?"
+                    if lang == "te"
+                    else "अच्छा, इसे चरण-दर-चरण समझते हैं। क्या धान की नीचे की पुरानी पत्तियाँ पहले पीली पड़ रही हैं, या ऊपर की नई पत्तियाँ?"
+                    if lang == "hi"
+                    else "Okay, let's check that together. Are the older lower paddy leaves turning yellow first, or are the newly grown upper leaves affected?"
+                )
+                return AIResponse(
+                    answer_text=ans,
+                    intent="crop_health",
+                    follow_up_questions=["Older lower leaves", "Newer upper leaves", "Scan leaf with Crop Doctor"],
+                    confidence_note="Multi-turn triage (leaf yellowing has nutritional, drainage, or blast causes).",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                    data_classification="VERIFIED OFFLINE KNOWLEDGE",
+                    sources=["ICAR / IRRI Paddy Triage Guidelines"],
+                )
+            if not has_water:
+                ans = (
+                    "ధన్యవాదాలు! అది సమస్యను గుర్తించడంలో చాలా సహాయపడుతుంది. పొలంలో ప్రస్తుతం నీరు నిలబడి ఉందా లేక నేల ఆరిపోయిందా చెప్పగలరా?"
+                    if lang == "te"
+                    else "धन्यवाद, इससे कारण समझने में मदद मिलती है। क्या खेत में अभी पानी भरा हुआ है या मिट्टी सूखी है?"
+                    if lang == "hi"
+                    else "Thanks! That helps narrow it down. Can you tell me whether the field currently has standing water or dry soil?"
+                )
+                return AIResponse(
+                    answer_text=ans,
+                    intent="crop_health",
+                    follow_up_questions=["Standing water in field", "Soil is moist/draining", "Dry patches"],
+                    confidence_note="Multi-turn triage step 2 — checking root oxygen & drainage.",
+                    provider_used="rule_based_agronomy",
+                    is_live_ai=False,
+                    data_classification="VERIFIED OFFLINE KNOWLEDGE",
+                    sources=["ICAR / IRRI Paddy Triage Guidelines"],
+                )
+            ans = (
+                "మీరు చెప్పిన వివరాల ప్రకారం పొలంలో నీరు నిలవడం వల్ల వేరు శ్వాసక్రియ లోపించడం లేదా పాత ఆకుల్లో నత్రజని లోపం కావచ్చు. ముందుగా అదనపు నీటిని తీసివేసి, కచ్చితమైన ఎరువు మోతాదు కోసం మీ Crop Doctor ఫోటోతో KVK ని సంప్రదించండి."
+                if lang == "te"
+                else "आपके विवरण के आधार पर जलभराव से जड़ों को ऑक्सीजन की कमी या पुरानी पत्तियों में नाइट्रोजन की कमी हो सकती है। पहले अतिरिक्त पानी निकालें और सही मात्रा के लिए KVK से पुष्टि करें।"
+                if lang == "hi"
+                else "Thanks for sharing both clues. Older leaf yellowing combined with standing water often points to nitrogen leaching or root hypoxia (or early sheath/blight stress). Drain excess stagnant water if flooding persists, inspect leaf undersides, and confirm any fertilizer split with your KVK."
+            )
+            return AIResponse(
+                answer_text=ans,
+                intent="crop_health",
+                follow_up_questions=["Upload a paddy leaf photo in Crop Doctor", "Open Irrigation Advisor"],
+                confidence_note="Qualified multi-turn explanation (not a lab confirmation; verify doses with KVK).",
+                provider_used="rule_based_agronomy",
+                is_live_ai=False,
+                data_classification="VERIFIED OFFLINE KNOWLEDGE",
+                sources=["ICAR / IRRI Paddy Triage Guidelines"],
+            )
 
         intent = self.detect_intent(question)
         # Continue crop_health context if previous turns were about crop_health and farmer replies with short details
@@ -255,6 +396,9 @@ class RuleBasedAgriEngine:
                     ),
                     provider_used="verified_knowledge_retrieval",
                     is_live_ai=False,
+                    assistant_mode_used="general" if rag_hit.intent == "general" else "agriculture",
+                    data_classification="VERIFIED OFFLINE KNOWLEDGE",
+                    sources=[rag_hit.source_attribution],
                 )
 
         if intent == "crop_health":
@@ -821,10 +965,13 @@ class ConfigurableAIProvider:
         language_code: str,
         history: Optional[list[dict[str, str]]] = None,
         context: Optional[dict[str, Any]] = None,
+        assistant_mode: str = "auto",
+        response_style: str = "balanced",
     ) -> AIResponse:
         providers = self._provider_priority_list()
         if not providers:
             res = self.fallback.answer(question, language_code, history=history, context=context)
+            res.assistant_mode_used = assistant_mode if assistant_mode != "auto" else ("general" if res.intent == "general" else "agriculture")
             get_diagnostics_registry().record_success(
                 "ai_provider",
                 data_source=f"Local Retrieval & Agronomy Engine ({res.provider_used})",
@@ -832,7 +979,7 @@ class ConfigurableAIProvider:
                 cache_status="verified_offline_kb",
                 records_retrieved=1,
                 updated_data=False,
-                extra_notes="No paid cloud LLM key configured; using verified ICAR/govt knowledge retrieval.",
+                extra_notes="No paid cloud LLM key configured; using verified ICAR/govt/general knowledge retrieval.",
             )
             return res
 
@@ -840,15 +987,24 @@ class ConfigurableAIProvider:
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(
             language_name=lang_spec.name_en,
             language_code=lang_spec.code,
+            assistant_mode=assistant_mode,
+            response_style=response_style,
         )
         history_text = ""
         if history:
-            recent = history[-8:]
+            recent = history[-10:]
             history_text = "\n".join(f"{h['role'].upper()}: {h['message_text']}" for h in recent)
+        rag_hint = retrieve_verified_knowledge(question, language_code=lang_spec.code)
+        rag_block = (
+            f"Verified local reference: [{rag_hint.source_attribution}] {rag_hint.answer_snippet}\n"
+            if rag_hint is not None
+            else ""
+        )
         user_prompt = (
             f"Recent conversation:\n{history_text}\n\n"
-            f"Farmer context: {json.dumps(context or {}, ensure_ascii=False)}\n"
-            f"Farmer question: {question}"
+            f"User context & live retrieved data: {json.dumps(context or {}, ensure_ascii=False)}\n"
+            f"{rag_block}"
+            f"User question: {question}"
         )
         fallback_intent = self.fallback.detect_intent(question)
 
@@ -864,18 +1020,24 @@ class ConfigurableAIProvider:
                     data = None
 
                 if data and data.get("answer_text"):
+                    used_srcs = [rag_hint.source_attribution] if rag_hint else [f"Live AI ({provider})"]
                     return AIResponse(
                         answer_text=str(data["answer_text"]),
                         intent=str(data.get("intent", fallback_intent)),
-                        follow_up_questions=[str(x) for x in data.get("follow_up_questions", [])[:4]],
-                        confidence_note=str(data.get("confidence_note", "AI guidance; verify locally.")),
+                        follow_up_questions=[str(x) for x in data.get("follow_up_questions", [])[:3]],
+                        confidence_note=str(data.get("confidence_note", "Live AI guidance; verify farm sprays with local KVK."))[:240],
                         provider_used=provider,
                         is_live_ai=True,
+                        assistant_mode_used=assistant_mode if assistant_mode != "auto" else ("general" if str(data.get("intent")) == "general" else "agriculture"),
+                        data_classification="LIVE API DATA",
+                        sources=used_srcs,
                     )
             except Exception as exc:
                 logger.warning("External AI provider '%s' failed (%s); trying next provider or fallback.", provider, exc)
 
-        return self.fallback.answer(question, language_code, history=history, context=context)
+        res = self.fallback.answer(question, language_code, history=history, context=context)
+        res.assistant_mode_used = assistant_mode if assistant_mode != "auto" else ("general" if res.intent == "general" else "agriculture")
+        return res
 
     @staticmethod
     def _coerce_text_payload(raw_text: str, fallback_intent: str) -> Optional[dict[str, Any]]:
