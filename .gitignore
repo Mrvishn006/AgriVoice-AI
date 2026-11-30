@@ -19,6 +19,7 @@ backend/.env.*
 !backend/.env.example
 deploy/.env
 deploy/.env.*
+!deploy/.env.production.example
 
 # Certificates & Signing Keys
 *.jks

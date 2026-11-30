@@ -18,38 +18,49 @@ _COMMODITY_ALIASES: dict[str, str] = {
     "patti": "Cotton",
     "kapas": "Cotton",
     "कपास": "Cotton",
+    "कापूस": "Cotton",
     "paddy": "Paddy",
     "వరి": "Paddy",
     "vari": "Paddy",
     "rice": "Rice",
     "బియ్యం": "Rice",
     "धान": "Paddy",
+    "चावल": "Rice",
     "tomato": "Tomato",
     "టమోటా": "Tomato",
     "టమాట": "Tomato",
+    "టమాటా": "Tomato",
     "टमाटर": "Tomato",
     "chilli": "Dry Chillies",
     "mirchi": "Dry Chillies",
     "మిర్చి": "Dry Chillies",
     "మిరప": "Dry Chillies",
+    "मिर्च": "Dry Chillies",
     "maize": "Maize",
     "మొక్కజొన్న": "Maize",
     "makka": "Maize",
+    "मक्का": "Maize",
     "onion": "Onion",
     "ఉల్లిపాయ": "Onion",
     "ఉల్లి": "Onion",
     "pyaz": "Onion",
+    "प्याज": "Onion",
     "groundnut": "Groundnut",
     "వేరుశనగ": "Groundnut",
+    "मूंगफली": "Groundnut",
     "soyabean": "Soyabean",
     "soybean": "Soyabean",
+    "सोयाबीन": "Soyabean",
     "turmeric": "Turmeric",
     "పసుపు": "Turmeric",
+    "हल्दी": "Turmeric",
     "wheat": "Wheat",
     "గోధుమ": "Wheat",
     "गेहूं": "Wheat",
+    "गेहूँ": "Wheat",
     "potato": "Potato",
     "ఆలుగడ్డ": "Potato",
+    "आलू": "Potato",
     "bengal gram": "Bengal Gram",
     "red gram": "Arhar (Tur/Red Gram)",
     "arhar": "Arhar (Tur/Red Gram)",
@@ -59,14 +70,19 @@ _COMMODITY_ALIASES: dict[str, str] = {
 _KNOWN_MANDI_LOCATIONS: dict[str, tuple[str, Optional[str]]] = {
     "warangal": ("Warangal", "Telangana"),
     "వరంగల్": ("Warangal", "Telangana"),
+    "वारंगल": ("Warangal", "Telangana"),
     "karimnagar": ("Karimnagar", "Telangana"),
     "కరీంనగర్": ("Karimnagar", "Telangana"),
+    "करीमनगर": ("Karimnagar", "Telangana"),
     "nizamabad": ("Nizamabad", "Telangana"),
     "నిజామాబాద్": ("Nizamabad", "Telangana"),
+    "निजामाबाद": ("Nizamabad", "Telangana"),
     "khammam": ("Khammam", "Telangana"),
     "ఖమ్మం": ("Khammam", "Telangana"),
+    "खम्मम": ("Khammam", "Telangana"),
     "hyderabad": ("Hyderabad", "Telangana"),
     "హైదరాబాద్": ("Hyderabad", "Telangana"),
+    "हैदराबाद": ("Hyderabad", "Telangana"),
     "nalgonda": ("Nalgonda", "Telangana"),
     "adilabad": ("Adilabad", "Telangana"),
     "siddipet": ("Siddipet", "Telangana"),
@@ -74,6 +90,7 @@ _KNOWN_MANDI_LOCATIONS: dict[str, tuple[str, Optional[str]]] = {
     "mahabubnagar": ("Mahabubnagar", "Telangana"),
     "guntur": ("Guntur", "Andhra Pradesh"),
     "గుంటూరు": ("Guntur", "Andhra Pradesh"),
+    "गुंटूर": ("Guntur", "Andhra Pradesh"),
     "vijayawada": ("Vijayawada", "Andhra Pradesh"),
     "విజయవాడ": ("Vijayawada", "Andhra Pradesh"),
     "kurnool": ("Kurnool", "Andhra Pradesh"),
@@ -81,9 +98,14 @@ _KNOWN_MANDI_LOCATIONS: dict[str, tuple[str, Optional[str]]] = {
     "kadapa": ("Kadapa", "Andhra Pradesh"),
     "nashik": ("Nashik", "Maharashtra"),
     "indore": ("Indore", "Madhya Pradesh"),
+    "इंदौर": ("Indore", "Madhya Pradesh"),
     "ludhiana": ("Ludhiana", "Punjab"),
+    "लुधियाना": ("Ludhiana", "Punjab"),
     "telangana": ("", "Telangana"),
+    "తెలంగాణ": ("", "Telangana"),
+    "तेलंगाना": ("", "Telangana"),
     "andhra pradesh": ("", "Andhra Pradesh"),
+    "ఆంధ్రప్రదేశ్": ("", "Andhra Pradesh"),
     "maharashtra": ("", "Maharashtra"),
 }
 
@@ -98,8 +120,14 @@ _MANDI_TRIGGER_TOKENS = (
     "ధర",
     "మండి",
     "మార్కెట్",
+    "రేటు",
+    "రేట్",
     "भाव",
     "मंडी",
+    "बाजार",
+    "दाम",
+    "कीमत",
+    "रेट",
 )
 
 _WEATHER_TRIGGER_TOKENS = (
@@ -119,18 +147,24 @@ _WEATHER_TRIGGER_TOKENS = (
 )
 
 
+def _contains_term(q_low: str, term: str) -> bool:
+    if term.isascii():
+        return bool(re.search(rf"\b{re.escape(term)}\b", q_low))
+    return term in q_low
+
+
 def _extract_mandi_filters(question: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
     q_low = question.lower()
     commodity: Optional[str] = None
     for alias, canonical in _COMMODITY_ALIASES.items():
-        if alias in q_low:
+        if _contains_term(q_low, alias):
             commodity = canonical
             break
 
     market: Optional[str] = None
     state: Optional[str] = None
     for loc_key, (loc_market, loc_state) in _KNOWN_MANDI_LOCATIONS.items():
-        if loc_key in q_low:
+        if _contains_term(q_low, loc_key):
             if loc_market:
                 market = loc_market
             if loc_state:
@@ -143,7 +177,7 @@ def _extract_mandi_filters(question: str) -> tuple[Optional[str], Optional[str],
 def _extract_weather_location(question: str) -> Optional[str]:
     q_low = question.lower()
     for loc_key, (loc_market, _) in _KNOWN_MANDI_LOCATIONS.items():
-        if loc_market and loc_key in q_low:
+        if loc_market and _contains_term(q_low, loc_key):
             return loc_market
 
     m = re.search(r"\b(?:in|at|for|near)\s+([A-Z][a-zA-Z]{2,24}(?:\s+[A-Z][a-zA-Z]{2,20})?)", question)
@@ -152,6 +186,30 @@ def _extract_weather_location(question: str) -> Optional[str]:
         if candidate.lower() not in {"india", "farm", "field", "today", "tomorrow", "telangana", "andhra"}:
             return candidate
     return None
+
+
+_GENERIC_MANDI_WORDS = {
+    "today", "latest", "current", "show", "tell", "give", "what", "are", "the", "is",
+    "in", "at", "for", "of", "and", "lo", "entha", "cheppandi", "eroju", "eeroju",
+    "kya", "hai", "aaj", "batao", "bataiye", "me", "mein", "ka", "ki", "ke",
+    "price", "prices", "mandi", "market", "markets", "rate", "rates", "quintal",
+    "dhara", "bhav", "ధర", "ధరలు", "మండి", "మార్కెట్", "లో", "ఎంత", "ఈరోజు", "చెప్పండి",
+    "भाव", "मंडी", "बाजार", "दाम", "कीमत", "रेट", "आज", "क्या", "है", "बताइए", "में",
+}
+
+
+def _is_unclear_input(text: str) -> bool:
+    clean = (text or "").strip()
+    if len(clean) < 2:
+        return True
+    alnum = re.findall(r"[\w\u0900-\u097F\u0C00-\u0C7F]", clean)
+    if len(alnum) < 2:
+        return True
+    # Repeated single character or symbol noise like "aaaa" / "hmm" / "..."
+    unique_chars = set(c.lower() for c in alnum)
+    if len(alnum) >= 4 and len(unique_chars) == 1:
+        return True
+    return False
 
 
 class AssistantService:
@@ -176,6 +234,34 @@ class AssistantService:
         clean_q = question.strip()
         lang_det = detect_input_language(clean_q, preferred_language=language_code or "auto")
         lang_spec = get_language_spec(lang_det.language_code)
+
+        if _is_unclear_input(clean_q):
+            clarify = {
+                "te": "క్షమించండి, మీ మాట స్పష్టంగా వినిపించలేదు. దయచేసి మళ్లీ నెమ్మదిగా చెప్పండి — ఉదాహరణకు 'వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?' అని అడగండి.",
+                "hi": "माफ़ करें, आपकी बात साफ़ सुनाई नहीं दी। कृपया फिर से स्पष्ट बोलें — जैसे 'वारंगल मंडी में कपास का भाव क्या है?'",
+                "en": "Sorry, I did not catch that clearly. Please tap the microphone and speak clearly — for example, 'What is the cotton price in Warangal market?'",
+            }.get(lang_spec.code, "Sorry, I did not catch that clearly. Please speak again.")
+            return {
+                "session_id": sid,
+                "language_code": lang_spec.code,
+                "detected_language": lang_det.language_code,
+                "code_switched": False,
+                "bcp47_locale": lang_spec.bcp47_locale,
+                "answer_text": clarify,
+                "intent": "unclear_input",
+                "assistant_mode_used": "agriculture",
+                "follow_up_questions": [
+                    "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?" if lang_spec.code == "te" else "What is the cotton price in Warangal market?"
+                ],
+                "confidence_note": "Unclear or very short speech input detected; asking for clarification.",
+                "provider_used": "input_validation_guard",
+                "data_classification": "VERIFIED OFFLINE KNOWLEDGE",
+                "sources": [],
+                "mandi_results": [],
+                "mandi_meta": None,
+                "is_live_ai": False,
+                "created_at": datetime.now(timezone.utc),
+            }
 
         history: list[dict[str, str]] = []
         if user is not None:
@@ -220,29 +306,87 @@ class AssistantService:
 
         # Live tool grounding when query is in auto / agriculture mode
         q_low = clean_q.lower()
+        mandi_results_out: list[dict[str, Any]] = []
+        mandi_meta_out: Optional[dict[str, Any]] = None
         if assistant_mode != "general":
             if any(tok in q_low for tok in _MANDI_TRIGGER_TOKENS):
                 try:
                     commodity, market, state = _extract_mandi_filters(clean_q)
-                    mandi_svc = get_mandi_service()
-                    mandi_res = await mandi_svc.fetch_prices(
-                        db,
-                        commodity=commodity,
-                        market=market,
-                        state=state or (user.state if user and not market else None),
-                        page=1,
-                        page_size=5,
-                    )
-                    if not (mandi_res.get("items") or []) and market and commodity:
-                        broader = await mandi_svc.fetch_prices(
+                    q_tokens = set(re.findall(r"[\w\u0900-\u097F\u0C00-\u0C7F]+", q_low))
+                    unknown_terms = [t for t in q_tokens if t not in _GENERIC_MANDI_WORDS and len(t) >= 3]
+                    if commodity is None and market is None and state is None and unknown_terms:
+                        mandi_res = {
+                            "items": [],
+                            "is_live": False,
+                            "is_demo": False,
+                            "status": "UNAVAILABLE",
+                            "data_source": "AGMARKNET / data.gov.in",
+                            "notice": f"No verified AGMARKNET crop or market matched '{' '.join(unknown_terms[:3])}'.",
+                            "last_updated": datetime.now(timezone.utc).isoformat(),
+                            "match_scope": "unknown_filter",
+                        }
+                    else:
+                        mandi_svc = get_mandi_service()
+                        eff_state = state or (user.state if user and not market else None)
+                        mandi_res = await mandi_svc.fetch_prices(
                             db,
                             commodity=commodity,
-                            state=state,
+                            market=market,
+                            state=eff_state,
                             page=1,
                             page_size=5,
                         )
-                        if broader.get("items") and not broader.get("is_demo"):
-                            mandi_res = broader
+                        match_scope = "exact_match"
+                        if (not mandi_res.get("items") or mandi_res.get("is_demo")) and commodity and (market or eff_state):
+                            # Check DB cache first for state or national fallback before hitting external API again
+                            if market and eff_state:
+                                st_rows, st_total = mandi_svc._query_cached_db(
+                                    db, commodity=commodity, state=eff_state, include_demo=False, limit=5
+                                )
+                                if st_rows:
+                                    mandi_res = {
+                                        "items": [mandi_svc._serialize_row(r) for r in st_rows],
+                                        "is_live": False,
+                                        "is_demo": False,
+                                        "status": "CACHED",
+                                        "data_source": f"{st_rows[0].data_source} (Cached)",
+                                        "notice": f"Showing cached official {commodity} prices in {eff_state}.",
+                                        "last_updated": st_rows[0].price_date.isoformat(),
+                                        "total": st_total,
+                                    }
+                                    match_scope = "state_fallback"
+                                elif not mandi_svc.last_sync_error:
+                                    state_res = await mandi_svc.fetch_prices(
+                                        db, commodity=commodity, state=eff_state, page=1, page_size=5
+                                    )
+                                    if state_res.get("items") and not state_res.get("is_demo"):
+                                        mandi_res = state_res
+                                        match_scope = "state_fallback"
+                            if not mandi_res.get("items") or mandi_res.get("is_demo"):
+                                nat_rows, nat_total = mandi_svc._query_cached_db(
+                                    db, commodity=commodity, include_demo=False, limit=5
+                                )
+                                if nat_rows:
+                                    mandi_res = {
+                                        "items": [mandi_svc._serialize_row(r) for r in nat_rows],
+                                        "is_live": False,
+                                        "is_demo": False,
+                                        "status": "CACHED",
+                                        "data_source": f"{nat_rows[0].data_source} (Cached)",
+                                        "notice": f"Showing cached official {commodity} prices from AGMARKNET.",
+                                        "last_updated": nat_rows[0].price_date.isoformat(),
+                                        "total": nat_total,
+                                    }
+                                    match_scope = "national_fallback"
+                                elif not mandi_svc.last_sync_error:
+                                    nat_res = await mandi_svc.fetch_prices(
+                                        db, commodity=commodity, page=1, page_size=5
+                                    )
+                                    if nat_res.get("items") and not nat_res.get("is_demo"):
+                                        mandi_res = nat_res
+                                        match_scope = "national_fallback"
+                        mandi_res["match_scope"] = match_scope
+
                     # Strictly filter out demonstration prices from assistant voice responses
                     if mandi_res.get("is_demo"):
                         context["live_mandi"] = {
@@ -252,13 +396,48 @@ class AssistantService:
                             "data_source": "AGMARKNET / data.gov.in",
                             "notice": "Live AGMARKNET feed is currently unreachable; demonstration rows are excluded.",
                             "last_updated": mandi_res.get("last_updated", ""),
+                            "match_scope": "unavailable",
+                            "requested_commodity": commodity,
+                            "requested_market": market,
+                            "requested_state": state,
+                        }
+                        mandi_meta_out = {
+                            "requested_commodity": commodity,
+                            "requested_market": market,
+                            "requested_state": state,
+                            "match_scope": "unavailable",
+                            "status": "UNAVAILABLE",
+                            "data_source": "AGMARKNET / data.gov.in",
+                            "notice": "Live AGMARKNET feed is currently unreachable; demonstration rows are excluded.",
+                            "last_updated": mandi_res.get("last_updated", ""),
                         }
                     else:
+                        mandi_res["requested_commodity"] = commodity
+                        mandi_res["requested_market"] = market
+                        mandi_res["requested_state"] = state
                         context["live_mandi"] = mandi_res
+                        mandi_results_out = list(mandi_res.get("items") or [])[:3]
+                        mandi_meta_out = {
+                            "requested_commodity": commodity,
+                            "requested_market": market,
+                            "requested_state": state,
+                            "match_scope": mandi_res.get("match_scope", "exact_match"),
+                            "status": mandi_res.get("status", "UNAVAILABLE"),
+                            "data_source": mandi_res.get("data_source", "AGMARKNET / data.gov.in"),
+                            "notice": mandi_res.get("notice", ""),
+                            "last_updated": mandi_res.get("last_updated", ""),
+                        }
                 except Exception as exc:
                     context["live_mandi"] = {
                         "items": [],
                         "is_live": False,
+                        "status": "UNAVAILABLE",
+                        "data_source": "AGMARKNET / data.gov.in",
+                        "notice": f"Mandi lookup failed: {exc}",
+                        "last_updated": datetime.now(timezone.utc).isoformat(),
+                        "match_scope": "error",
+                    }
+                    mandi_meta_out = {
                         "status": "UNAVAILABLE",
                         "data_source": "AGMARKNET / data.gov.in",
                         "notice": f"Mandi lookup failed: {exc}",
@@ -335,6 +514,8 @@ class AssistantService:
             "provider_used": ai_resp.provider_used or "rule_based_agronomy",
             "data_classification": ai_resp.data_classification or "VERIFIED OFFLINE KNOWLEDGE",
             "sources": ai_resp.sources or [],
+            "mandi_results": mandi_results_out,
+            "mandi_meta": mandi_meta_out,
             "is_live_ai": ai_resp.is_live_ai,
             "created_at": created_at,
         }

@@ -43,8 +43,6 @@ def detect_input_language(text: str, preferred_language: str = "auto") -> Langua
     tenglish_hits = len(tokens & TENGLISH_WORDS)
     hinglish_hits = len(tokens & HINGLISH_WORDS)
 
-    has_te = te_count >= 2 or tenglish_hits >= 1
-    has_hi = hi_count >= 2 or hinglish_hits >= 1
     has_en = latin_count >= 4
 
     code_switched = (te_count >= 2 and has_en) or (tenglish_hits >= 1 and len(tokens) > tenglish_hits + 1) or (hi_count >= 2 and has_en)

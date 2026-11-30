@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import csv
 import io
 import logging
@@ -115,15 +114,10 @@ class DataGovCsvAdapter(MandiSourceAdapter):
 
         try:
             csv_body = ""
-            for attempt in range(2):
-                async with httpx.AsyncClient(timeout=14.0, headers={"User-Agent": "AgriVoiceAI/1.0"}) as client:
-                    resp = await client.get(url, params=params)
-                    if resp.status_code >= 500 and attempt == 0:
-                        await asyncio.sleep(0.5)
-                        continue
-                    resp.raise_for_status()
-                    csv_body = resp.text
-                    break
+            async with httpx.AsyncClient(timeout=6.0, headers={"User-Agent": "AgriVoiceAI/1.0"}) as client:
+                resp = await client.get(url, params=params)
+                resp.raise_for_status()
+                csv_body = resp.text
 
             parsed = parse_agmarknet_csv(csv_body, source_label=self.display_name, adapter_name=self.name)
             if variety and variety.strip():
@@ -143,14 +137,15 @@ class DataGovCsvAdapter(MandiSourceAdapter):
                 auth_configured=True,
             )
         except Exception as exc:
-            self.breaker.record_failure(str(exc))
-            logger.warning("DataGovCsvAdapter failed: %s", exc)
+            err_msg = str(exc).strip() or exc.__class__.__name__
+            self.breaker.record_failure(err_msg)
+            logger.warning("DataGovCsvAdapter failed: %s", err_msg)
             return AdapterFetchResult(
                 adapter_name=self.name,
                 source_label=self.display_name,
                 status=MandiStatus.UNAVAILABLE,
                 notice="OGD CSV download failed.",
-                error=str(exc),
+                error=err_msg,
                 requires_auth=True,
                 auth_configured=True,
             )

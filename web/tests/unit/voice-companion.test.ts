@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   answerOfflineAgronomy,
   detectClientLanguage,
+  parseMandiVoiceQuery,
 } from "@/lib/offline-engine";
 import {
   pickBestFemaleVoice,
@@ -48,6 +49,24 @@ describe("Female Voice Engine & Multilingual Companion Logic", () => {
     const ml = answerOfflineAgronomy("Explain machine learning simply", "en", "s2", null, []);
     expect(ml?.assistant_mode_used).toBe("general");
     expect(ml?.data_classification).toBe("VERIFIED OFFLINE KNOWLEDGE");
+  });
+
+  it("parses Telugu, Hindi, and English Warangal cotton mandi queries accurately", () => {
+    expect(parseMandiVoiceQuery("వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?")).toEqual({
+      commodity: "Cotton",
+      state: "Telangana",
+      market: "Warangal",
+    });
+    expect(parseMandiVoiceQuery("वारंगल मंडी में कपास का भाव क्या है?")).toEqual({
+      commodity: "Cotton",
+      state: "Telangana",
+      market: "Warangal",
+    });
+    expect(parseMandiVoiceQuery("What is the cotton price in Warangal market?")).toEqual({
+      commodity: "Cotton",
+      state: "Telangana",
+      market: "Warangal",
+    });
   });
 });
 

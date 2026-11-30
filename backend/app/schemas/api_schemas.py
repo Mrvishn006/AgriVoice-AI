@@ -178,6 +178,8 @@ class AssistantAskResponse(BaseModel):
     provider_used: str
     data_classification: str = "VERIFIED OFFLINE KNOWLEDGE"
     sources: list[str] = Field(default_factory=list)
+    mandi_results: list[dict[str, Any]] = Field(default_factory=list)
+    mandi_meta: Optional[dict[str, Any]] = None
     is_live_ai: bool = False
     created_at: datetime
 

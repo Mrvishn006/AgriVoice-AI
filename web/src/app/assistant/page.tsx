@@ -84,6 +84,18 @@ const FALLBACK_VOICES: VoiceProfileItem[] = [
 
 const SUGGESTED_PROMPTS = [
   {
+    label: "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?",
+    mode: "agriculture" as const,
+  },
+  {
+    label: "वारंगल मंडी में कपास का भाव क्या है?",
+    mode: "agriculture" as const,
+  },
+  {
+    label: "What is the cotton price in Warangal market?",
+    mode: "agriculture" as const,
+  },
+  {
     label: "నా వరి ఆకులు పసుపు రంగులోకి మారుతున్నాయి",
     mode: "agriculture" as const,
   },
@@ -94,18 +106,6 @@ const SUGGESTED_PROMPTS = [
   {
     label: "My paddy leaves are turning yellow",
     mode: "agriculture" as const,
-  },
-  {
-    label: "Explain machine learning simply",
-    mode: "general" as const,
-  },
-  {
-    label: "How can I stay safe from phishing links?",
-    mode: "general" as const,
-  },
-  {
-    label: "Explain what a Python dictionary does",
-    mode: "general" as const,
   },
 ];
 
@@ -367,6 +367,9 @@ export default function AssistantPage() {
           intent: outcome.data.intent,
           follow_up_questions: outcome.data.follow_up_questions,
           confidence_note: outcome.data.confidence_note,
+          data_classification: outcome.data.data_classification || null,
+          mandi_results: outcome.data.mandi_results || [],
+          mandi_meta: outcome.data.mandi_meta || null,
           created_at: outcome.data.created_at,
         };
         setMessages((prev) => [...prev, botMsg]);
@@ -625,8 +628,49 @@ export default function AssistantPage() {
           </div>
         )}
 
+        {/* 1-Tap Accessible Language Selector Bar (Step 2) */}
+        <div
+          className="mt-3 flex flex-wrap items-center justify-center gap-2"
+          role="group"
+          aria-label="Select speaking language"
+        >
+          {[
+            { code: "te" as const, label: "తెలుగు", voice: "vani_warm_te" },
+            { code: "hi" as const, label: "हिन्दी", voice: "ananya_hi" },
+            { code: "en" as const, label: "English", voice: "kavya_clear_en" },
+            { code: "auto" as const, label: "Auto Detect", voice: prefs.voiceId || "vani_warm_te" },
+          ].map((item) => {
+            const active = voiceLangMode === item.code;
+            return (
+              <button
+                key={item.code}
+                type="button"
+                onClick={() => {
+                  setVoiceLangMode(item.code);
+                  if (item.code === "auto") {
+                    void updatePrefsLocal({ autoDetectLanguage: true });
+                  } else {
+                    void updatePrefsLocal({
+                      autoDetectLanguage: false,
+                      preferredLanguage: item.code,
+                      voiceId: item.voice,
+                    });
+                  }
+                }}
+                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                  active
+                    ? "bg-emerald-700 text-white shadow-sm"
+                    : "border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] hover:bg-[var(--bg-muted)]"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Voice Orb + Waveform Centerpiece */}
-        <div className="mt-4 flex flex-col items-center justify-center gap-3 py-2 text-center">
+        <div className="mt-3 flex flex-col items-center justify-center gap-3 py-2 text-center">
           <span
             data-voice-state={voiceState}
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${stateUi.badgeColor}`}
@@ -1029,6 +1073,75 @@ export default function AssistantPage() {
                 </div>
 
                 <p className="whitespace-pre-wrap text-sm leading-relaxed">{m.message_text}</p>
+
+                {/* Structured Mandi Result Card (Step 7) */}
+                {!isUser && m.mandi_results && m.mandi_results.length > 0 && (
+                  <div className="mt-3 space-y-2 rounded-xl border border-emerald-600/25 bg-[var(--bg-app)] p-3 text-xs">
+                    {m.mandi_meta?.match_scope && m.mandi_meta.match_scope !== "exact_match" && m.mandi_meta.requested_market && (
+                      <p className="rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                        No direct arrivals reported in {m.mandi_meta.requested_market} right now — showing nearest verified AGMARKNET rate.
+                      </p>
+                    )}
+                    {m.mandi_results.slice(0, 2).map((row, idx) => (
+                      <div
+                        key={`${row.commodity}-${row.market_name}-${row.price_date}-${idx}`}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold text-[var(--text-primary)]">
+                              {row.commodity}
+                              {row.variety ? ` (${row.variety})` : ""}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)]">
+                              {row.market_name}, {row.district}, {row.state}
+                            </p>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              row.source_status === "LIVE OFFICIAL DATA" || row.source_status === "PUBLIC DATA"
+                                ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                                : row.source_status === "CACHED" || row.source_status === "HISTORICAL"
+                                  ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                                  : "bg-red-500/15 text-red-700 dark:text-red-300"
+                            }`}
+                          >
+                            {row.source_status}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+                          <div className="rounded-lg bg-[var(--bg-muted)] px-2 py-1.5">
+                            <p className="text-[10px] font-semibold text-[var(--text-secondary)]">Min</p>
+                            <p className="text-xs font-bold">₹{Math.round(row.min_price_inr)}</p>
+                          </div>
+                          <div className="rounded-lg bg-emerald-600/15 px-2 py-1.5">
+                            <p className="text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">Modal</p>
+                            <p className="text-sm font-extrabold text-emerald-800 dark:text-emerald-300">
+                              ₹{Math.round(row.modal_price_inr)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-[var(--bg-muted)] px-2 py-1.5">
+                            <p className="text-[10px] font-semibold text-[var(--text-secondary)]">Max</p>
+                            <p className="text-xs font-bold">₹{Math.round(row.max_price_inr)}</p>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-[var(--text-secondary)]">
+                          <span>Date: <strong>{row.price_date}</strong> • Unit: ₹/{row.unit}</span>
+                          <span>Source: <strong>{row.data_source}</strong></span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {!isUser && m.intent === "market_price" && (!m.mandi_results || m.mandi_results.length === 0) && m.mandi_meta?.status === "UNAVAILABLE" && (
+                  <div className="mt-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                    <strong>Status: UNAVAILABLE</strong> • Source: {m.mandi_meta.data_source || "AGMARKNET / data.gov.in"}
+                    {m.mandi_meta.notice ? ` — ${m.mandi_meta.notice}` : ""}
+                  </div>
+                )}
 
                 {!isUser && m.confidence_note && (
                   <p className="mt-2 border-t border-[var(--border-subtle)] pt-1.5 text-[11px] text-[var(--text-secondary)]">

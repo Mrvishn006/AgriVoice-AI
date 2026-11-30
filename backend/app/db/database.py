@@ -15,6 +15,8 @@ def _build_engine():
         return create_engine(
             settings.DATABASE_URL,
             connect_args={"check_same_thread": False},
+            pool_size=20,
+            max_overflow=40,
             pool_pre_ping=True,
             future=True,
         )

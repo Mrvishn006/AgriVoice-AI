@@ -262,11 +262,13 @@ def retrieve_verified_knowledge(question: str, language_code: str = "en") -> Opt
         corpus = f"{d.get('crop', '')} {d.get('disease_name', '')} {d.get('common_symptoms', '')} {d.get('visual_symptoms', '')} {d.get('causes', '')}"
         doc_tokens = set(_tokenize(corpus))
         overlap = len(q_set & doc_tokens)
-        # Boost if crop name explicitly appears
+        # Boost if crop or disease name explicitly appears
         crop_l = str(d.get("crop", "")).lower()
         dis_l = str(d.get("disease_name", "")).lower()
         if crop_l and any(crop_l in tok or tok in crop_l for tok in q_set):
             overlap += 2
+        if dis_l and any(w in q_set for w in dis_l.split() if len(w) > 3):
+            overlap += 1
         if overlap >= 3:
             refs = ", ".join(d.get("references", [])[:2]) or d.get("dataset_source", "ICAR Reference")
             snippet = (

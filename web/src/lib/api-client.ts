@@ -4,6 +4,8 @@ import {
   bundledKnowledgeBaseline,
   bundledSchemesBaseline,
   calculateIrrigationOffline,
+  detectClientLanguage,
+  parseMandiVoiceQuery,
 } from "./offline-engine";
 import { analyzeImageInBrowserOnnx } from "./onnx-crop-doctor";
 import type {
@@ -688,6 +690,9 @@ export const agriApi = {
         intent: finalMeta.intent,
         follow_up_questions: finalMeta.follow_up_questions,
         confidence_note: finalMeta.confidence_note,
+        data_classification: finalMeta.data_classification,
+        mandi_results: finalMeta.mandi_results,
+        mandi_meta: finalMeta.mandi_meta,
         created_at: finalMeta.created_at,
       });
       return { data: finalMeta, fromCache: false };
@@ -695,6 +700,105 @@ export const agriApi = {
       if (err instanceof DOMException && err.name === "AbortError") {
         throw err;
       }
+      const lowerQ = trimmed.toLowerCase();
+      const isMandiQuery = [
+        "price", "mandi", "market", "rate", "quintal", "dhara", "bhav",
+        "ధర", "మండి", "మార్కెట్", "రేటు", "भाव", "मंडी", "बाजार", "दाम", "कीमत",
+      ].some((tok) => lowerQ.includes(tok));
+      if (isMandiQuery) {
+        const parsed = parseMandiVoiceQuery(trimmed);
+        const lang = detectClientLanguage(trimmed, languageCode);
+        const bcp = lang === "te" ? "te-IN" : lang === "hi" ? "hi-IN" : "en-IN";
+        const pool = await localDb.getAllMandi();
+        const nonDemo = pool.flatMap((e) => e.payload.items).filter((it) => !it.is_demo);
+        const matched = nonDemo
+          .filter((it) => {
+            const cOk = !parsed.commodity || it.commodity.toLowerCase().includes(parsed.commodity.toLowerCase());
+            const mOk =
+              !parsed.market ||
+              it.market_name.toLowerCase().includes(parsed.market.toLowerCase()) ||
+              it.district.toLowerCase().includes(parsed.market.toLowerCase());
+            return cOk && mOk;
+          })
+          .map((it) => ({ ...it, is_live: false, source_status: "CACHED" }));
+        const fallbackByCrop =
+          matched.length > 0 || !parsed.commodity
+            ? matched
+            : nonDemo
+                .filter((it) => it.commodity.toLowerCase().includes(parsed.commodity!.toLowerCase()))
+                .map((it) => ({ ...it, is_live: false, source_status: "CACHED" }));
+        if (fallbackByCrop.length > 0) {
+          const top = fallbackByCrop[0];
+          const pMin = Math.round(top.min_price_inr);
+          const pMax = Math.round(top.max_price_inr);
+          const pMod = Math.round(top.modal_price_inr);
+          const ans =
+            lang === "te"
+              ? `ఆఫ్‌లైన్ సేవ్ చేసిన AGMARKNET ధర (${top.market_name}, ${top.state} — ${top.price_date}): ${top.commodity} మోడల్ ₹${pMod}/క్వింటాల్ (కనిష్ట ₹${pMin}, గరిష్ట ₹${pMax}).`
+              : lang === "hi"
+                ? `ऑफ़लाइन सेव AGMARKNET भाव (${top.market_name}, ${top.state} — ${top.price_date}): ${top.commodity} मॉडल ₹${pMod}/क्विंटल (न्यूनतम ₹${pMin}, अधिकतम ₹${pMax})।`
+                : `Offline cached AGMARKNET rate for ${top.commodity} at ${top.market_name}, ${top.state} (${top.price_date}): Modal ₹${pMod}/quintal (Min ₹${pMin}, Max ₹${pMax}).`;
+          const offlineMandiResp: AssistantAskResponse = {
+            session_id: sessionId,
+            language_code: lang,
+            detected_language: lang,
+            bcp47_locale: bcp,
+            answer_text: ans,
+            intent: "market_price",
+            assistant_mode_used: "agriculture",
+            follow_up_questions: ["Open Mandi Live Prices", "Check internet connection"],
+            confidence_note: "CACHED HISTORICAL DATA from device IndexedDB (offline).",
+            provider_used: "offline_mandi_cache",
+            data_classification: "CACHED HISTORICAL DATA",
+            sources: [top.data_source],
+            mandi_results: fallbackByCrop.slice(0, 3),
+            mandi_meta: {
+              requested_commodity: parsed.commodity || null,
+              requested_market: parsed.market || null,
+              requested_state: parsed.state || null,
+              match_scope: matched.length > 0 ? "exact_match" : "national_fallback",
+              status: "CACHED",
+              data_source: top.data_source,
+              last_updated: top.price_date,
+            },
+            is_live_ai: false,
+            created_at: new Date().toISOString(),
+          };
+          return { data: offlineMandiResp, fromCache: true, cacheNotice: offlineMandiResp.confidence_note };
+        }
+        const unavailAns =
+          lang === "te"
+            ? "ఇంటర్నెట్ అందుబాటులో లేదు మరియు ఈ పంటకు సేవ్ చేసిన మండి ధరలు లేవు. దయచేసి ఇంటర్నెట్ ఆన్ చేసి మళ్లీ ప్రయత్నించండి."
+            : lang === "hi"
+              ? "इंटरनेट उपलब्ध नहीं है और इस फसल का कोई सेव मंडी भाव मौजूद नहीं है। कृपया ऑनलाइन होने पर फिर प्रयास करें।"
+              : "No internet connection and no cached official mandi prices for this query on device. Connect to the internet to fetch live AGMARKNET rates.";
+        const unavailResp: AssistantAskResponse = {
+          session_id: sessionId,
+          language_code: lang,
+          detected_language: lang,
+          bcp47_locale: bcp,
+          answer_text: unavailAns,
+          intent: "market_price",
+          assistant_mode_used: "agriculture",
+          follow_up_questions: ["Open Mandi Prices"],
+          confidence_note: "UNAVAILABLE: Device offline and no cached AGMARKNET records.",
+          provider_used: "offline_mandi_cache",
+          data_classification: "UNAVAILABLE",
+          sources: ["AGMARKNET / Offline Cache"],
+          mandi_results: [],
+          mandi_meta: {
+            requested_commodity: parsed.commodity || null,
+            requested_market: parsed.market || null,
+            status: "UNAVAILABLE",
+            data_source: "AGMARKNET / Offline Cache",
+            notice: "Device is offline with no cached records for this filter.",
+          },
+          is_live_ai: false,
+          created_at: new Date().toISOString(),
+        };
+        return { data: unavailResp, fromCache: true, cacheNotice: unavailResp.confidence_note };
+      }
+
       const localResp = answerOfflineAgronomy(
         trimmed,
         languageCode,

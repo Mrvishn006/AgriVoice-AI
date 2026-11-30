@@ -22,23 +22,25 @@ logger = logging.getLogger(__name__)
 async def _get_json_with_backoff(
     url: str,
     params: dict[str, Any],
-    timeout_s: float = 12.0,
+    timeout_s: float = 6.0,
 ) -> tuple[int, dict[str, Any]]:
     last_exc: Optional[Exception] = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             async with httpx.AsyncClient(timeout=timeout_s, headers={"User-Agent": "AgriVoiceAI/1.0"}) as client:
                 resp = await client.get(url, params=params)
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                    await asyncio.sleep(0.5 * (2**attempt))
+                if resp.status_code == 429:
+                    return resp.status_code, {}
+                if resp.status_code in (500, 502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(0.4)
                     continue
                 if resp.status_code >= 400:
                     return resp.status_code, {}
                 return resp.status_code, resp.json()
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
             last_exc = exc
-            if attempt < 2:
-                await asyncio.sleep(0.5 * (2**attempt))
+            if attempt == 0:
+                await asyncio.sleep(0.4)
         except Exception as exc:
             last_exc = exc
             break
@@ -178,8 +180,8 @@ class AgmarknetOgdJsonAdapter(MandiSourceAdapter):
                         seen_hashes.add(rec.record_hash)
                         normalized.append(rec)
 
-                # Stop early once primary match yields records cleanly
-                if normalized and idx == 0:
+                # Stop early once primary match yields records cleanly, or when market filter already returned clean 200
+                if normalized or (market and status_code == 200):
                     break
 
             self.breaker.record_success()
@@ -203,14 +205,15 @@ class AgmarknetOgdJsonAdapter(MandiSourceAdapter):
                 auth_configured=True,
             )
         except Exception as exc:
-            self.breaker.record_failure(str(exc))
-            logger.warning("Adapter %s failed: %s", self.name, exc)
+            err_msg = str(exc).strip() or exc.__class__.__name__
+            self.breaker.record_failure(err_msg)
+            logger.warning("Adapter %s failed: %s", self.name, err_msg)
             return AdapterFetchResult(
                 adapter_name=self.name,
                 source_label=source_label,
                 status=MandiStatus.UNAVAILABLE,
                 notice="Agmarknet JSON endpoint is temporarily unreachable.",
-                error=str(exc),
+                error=err_msg,
                 requires_auth=True,
                 auth_configured=True,
             )

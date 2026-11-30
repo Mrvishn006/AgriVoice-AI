@@ -227,36 +227,69 @@ class RuleBasedAgriEngine:
             src = live_mandi.get("data_source", "AGMARKNET")
             ts = str(live_mandi.get("last_updated", ""))[:16]
             st = live_mandi.get("status", "UNAVAILABLE")
+            match_scope = live_mandi.get("match_scope", "exact_match")
+            req_market = live_mandi.get("requested_market")
+            req_state = live_mandi.get("requested_state")
             if items:
                 top = items[0]
-                ans = (
-                    f"{top['commodity']} తాజా మండి ధర ({top['market_name']}, {top['state']} — {top['price_date']}): క్వింటాలుకు మోడల్ ధర ₹{int(round(top['modal_price_inr']))} (కనిష్ట ₹{int(round(top['min_price_inr']))} – గరిష్ట ₹{int(round(top['max_price_inr']))}). మూలం: {src}."
+                p_min = int(round(top["min_price_inr"]))
+                p_max = int(round(top["max_price_inr"]))
+                p_mod = int(round(top["modal_price_inr"]))
+                p_date = top["price_date"]
+                mkt = top["market_name"]
+                stt = top["state"]
+                comm = top["commodity"]
+
+                if match_scope in ("state_fallback", "national_fallback") and req_market:
+                    ans = (
+                        f"ప్రస్తుతం {req_market} మార్కెట్లో {comm} ధర అందుబాటులో లేదు. అయితే అధికారిక AGMARKNET ({st}) ప్రకారం {mkt}, {stt} ({p_date}) లో {comm} మోడల్ ధర క్వింటాలుకు ₹{p_mod} (కనిష్ట ₹{p_min}, గరిష్ట ₹{p_max})."
+                        if lang == "te"
+                        else f"अभी {req_market} मंडी में {comm} की ताज़ा आवक दर्ज नहीं है। लेकिन आधिकारिक AGMARKNET ({st}) के अनुसार {mkt}, {stt} ({p_date}) में {comm} का मॉडल भाव ₹{p_mod}/क्विंटल (न्यूनतम ₹{p_min}, अधिकतम ₹{p_max}) है।"
+                        if lang == "hi"
+                        else f"{req_market} market has no reported {comm} arrivals in the current feed. Based on verified official AGMARKNET ({st}) records from {mkt}, {stt} on {p_date}, {comm} modal price is ₹{p_mod}/quintal (Min ₹{p_min}, Max ₹{p_max})."
+                    )
+                else:
+                    ans = (
+                        f"{comm} మండి ధర ({mkt}, {stt} — {p_date}, {st}): క్వింటాలుకు మోడల్ ధర ₹{p_mod} (కనిష్ట ₹{p_min} – గరిష్ట ₹{p_max})."
+                        if lang == "te"
+                        else f"{comm} का मंडी भाव ({mkt}, {stt} — {p_date}, {st}): मॉडल ₹{p_mod}/क्विंटल (न्यूनतम ₹{p_min}, अधिकतम ₹{p_max})।"
+                        if lang == "hi"
+                        else f"Verified Mandi price for {comm} at {mkt}, {stt} ({p_date}, {st}): Modal ₹{p_mod}/quintal (Min ₹{p_min}, Max ₹{p_max}). Source: {src}."
+                    )
+                followups = (
+                    ["ఇతర మార్కెట్ల పత్తి ధరలు చూపించు", "ఈరోజు వాతావరణం ఎలా ఉంది?"]
                     if lang == "te"
-                    else f"{top['commodity']} का मंडी भाव ({top['market_name']}, {top['state']} — {top['price_date']}): मॉडल ₹{int(round(top['modal_price_inr']))}/क्विंटल (न्यूनतम ₹{int(round(top['min_price_inr']))}, अधिकतम ₹{int(round(top['max_price_inr']))})।"
+                    else ["अन्य मंडियों के भाव तुलना करें", "आज का मौसम कैसा है?"]
                     if lang == "hi"
-                    else f"Latest retrieved Mandi price for {top['commodity']} at {top['market_name']}, {top['state']} ({top['price_date']}): Modal ₹{int(round(top['modal_price_inr']))}/quintal (Min ₹{int(round(top['min_price_inr']))}, Max ₹{int(round(top['max_price_inr']))}). Source: {src}."
+                    else ["Compare other mandis for this crop", "Check weather in my district"]
                 )
                 return AIResponse(
                     answer_text=ans,
                     intent="market_price",
-                    follow_up_questions=["Compare other mandis for this commodity?", "Check another district market?"],
-                    confidence_note=f"Grounded in {st} from {src} (updated {ts}).",
+                    follow_up_questions=followups,
+                    confidence_note=f"Grounded in {st} from {src} (updated {ts})." + (
+                        f" Note: {req_market} ({req_state or 'requested'}) had no direct arrivals; showing nearest official {comm} record."
+                        if match_scope in ("state_fallback", "national_fallback") and req_market
+                        else ""
+                    ),
                     provider_used="live_mandi_tool",
                     is_live_ai=False,
                     data_classification="LIVE API DATA" if live_mandi.get("is_live") else "CACHED HISTORICAL DATA",
                     sources=[src],
                 )
             ans_unavail = (
-                f"క్షమించండి, ఈ ఫిల్టర్‌కు ప్రస్తుతం లైవ్ మండి ధరలు అందుబాటులో లేవు ({live_mandi.get('notice', 'UNAVAILABLE')}). నేను నకిలీ ధరలు చూపించను — కాసేపయ్యాక మండి విభాగంలో Refresh చేసి చూడండి."
+                f"క్షమించండి, ఈ ఫిల్టర్‌కు ప్రస్తుతం అధికారిక మండి ధరలు అందుబాటులో లేవు ({live_mandi.get('notice', 'UNAVAILABLE')}). నేను నకిలీ ధరలు చూపించను — కాసేపయ్యాక మండి విభాగంలో Refresh చేసి చూడండి."
                 if lang == "te"
-                else f"माफ़ करें, इस समय इस फसल/मंडी के लिए लाइव भाव उपलब्ध नहीं हैं ({live_mandi.get('notice', 'UNAVAILABLE')})। मैं अनुमानित भाव नहीं बनाऊँगी — कृपया कुछ देर बाद मंडी पेज पर जांचें।"
+                else f"माफ़ करें, इस फसल या मंडी के लिए अभी आधिकारिक भाव उपलब्ध नहीं हैं ({live_mandi.get('notice', 'UNAVAILABLE')})। मैं अनुमानित या नकली भाव नहीं बताती — कृपया कुछ देर बाद मंडी पेज पर जांचें।"
                 if lang == "hi"
-                else f"Right now I could not fetch verified live mandi records for that query ({live_mandi.get('notice', 'UNAVAILABLE')}). I never invent market prices — you can try Refresh Official Feed on the Mandi tab shortly."
+                else f"Right now I could not find verified official mandi records for that query ({live_mandi.get('notice', 'UNAVAILABLE')}). I never invent market prices — please check supported crops on the Mandi tab or retry shortly."
             )
             return AIResponse(
                 answer_text=ans_unavail,
                 intent="market_price",
-                follow_up_questions=["Open Mandi Prices to search all commodities?"],
+                follow_up_questions=[
+                    "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?" if lang == "te" else "वारंगल मंडी में कपास का भाव क्या है?" if lang == "hi" else "Open Mandi Prices to search all commodities"
+                ],
                 confidence_note=f"Live AGMARKNET status: {st} (verified {ts}).",
                 provider_used="live_mandi_tool",
                 is_live_ai=False,

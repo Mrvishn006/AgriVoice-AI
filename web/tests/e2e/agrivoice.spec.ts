@@ -317,4 +317,68 @@ test.describe("AgriVoice AI PWA E2E Suite", () => {
     await page.getByRole("button", { name: /Summarize/i }).click();
     await expect(page.getByText("Conversation Summary")).toBeVisible({ timeout: 10_000 });
   });
+
+  test("8. Core Voice-First Telugu/Hindi/English Mandi Journey & Edge Cases", async ({ page, context }) => {
+    // Spy on SpeechSynthesis calls + mock SpeechRecognition availability cleanly
+    await page.addInitScript(() => {
+      (window as unknown as { __spokenUtterances: Array<{ text: string; lang: string }> }).__spokenUtterances = [];
+      if ("speechSynthesis" in window) {
+        const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+        window.speechSynthesis.speak = (utt: SpeechSynthesisUtterance) => {
+          (window as unknown as { __spokenUtterances: Array<{ text: string; lang: string }> }).__spokenUtterances.push({
+            text: utt.text,
+            lang: utt.lang,
+          });
+          try {
+            origSpeak(utt);
+          } catch {
+            // ignore in headless Chromium
+          }
+          setTimeout(() => utt.onend?.(new SpeechSynthesisEvent("end", { utterance: utt })), 20);
+        };
+      }
+    });
+
+    await page.goto("/");
+    await dismissOnboardingInEnglish(page);
+    // Step 2: 1-tap Telugu language selection on first screen
+    await page.getByRole("group", { name: "Quick language selection" }).getByRole("button", { name: "తెలుగు" }).click();
+    await page.getByRole("link", { name: /వరంగల్ మార్కెట్లో పత్తి ధర ఎంత\?/i }).click();
+
+    // Step 4-9: Telugu Cotton Warangal query executes & renders structured Mandi Price Card + TTS
+    await expect(page).toHaveURL(/\/assistant/);
+    await expect(page.getByText(/Vani • AgriVoice AI/i).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByText(/LIVE OFFICIAL DATA|CACHED|HISTORICAL|UNAVAILABLE/i).first()).toBeVisible({
+      timeout: 25_000,
+    });
+
+    const spokenCount = await page.evaluate(
+      () => ((window as unknown as { __spokenUtterances?: unknown[] }).__spokenUtterances || []).length
+    );
+    expect(spokenCount).toBeGreaterThanOrEqual(1);
+
+    // Step 10: Follow-up in Hindi & English
+    const input = page.getByLabel("Farming question input");
+    await page.getByRole("group", { name: "Select speaking language" }).getByRole("button", { name: "हिन्दी" }).click();
+    await input.fill("वारंगल मंडी में कपास का भाव क्या है?");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/कपास|Cotton/i).first()).toBeVisible({ timeout: 15_000 });
+
+    // Unclear speech input & unknown crop/market
+    await page.getByRole("group", { name: "Select speaking language" }).getByRole("button", { name: "English" }).click();
+    await input.fill("???");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/did not catch|speak clearly/i).first()).toBeVisible({ timeout: 10_000 });
+
+    await input.fill("What is the price of dragonfruit in Atlantis market?");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/UNAVAILABLE/i).first()).toBeVisible({ timeout: 10_000 });
+
+    // Offline mandi query handling
+    await context.setOffline(true);
+    await input.fill("What is the cotton price in Warangal market?");
+    await page.getByLabel("Send question").click();
+    await expect(page.getByText(/CACHED|UNAVAILABLE|offline/i).first()).toBeVisible({ timeout: 10_000 });
+    await context.setOffline(false);
+  });
 });

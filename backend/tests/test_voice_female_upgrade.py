@@ -211,3 +211,78 @@ def test_tenglish_mandi_and_weather_assistant_queries(client):
     assert dm["intent"] == "market_price"
     assert dm["data_classification"] in {"LIVE API DATA", "CACHED HISTORICAL DATA", "UNAVAILABLE"}
 
+
+def test_core_voice_journey_7_edge_cases(client, monkeypatch):
+    """Verify Telugu, Hindi, English, unclear input, govt API unavailable, and unknown crop/market."""
+    ai_rate_limiter.reset()
+
+    # 1. Telugu query: "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?"
+    r_te = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?", "language_code": "te", "input_mode": "voice"},
+    )
+    assert r_te.status_code == 200
+    d_te = r_te.json()
+    assert d_te["language_code"] == "te"
+    assert d_te["bcp47_locale"] == "te-IN"
+    assert d_te["intent"] == "market_price"
+    assert d_te["mandi_meta"] is not None
+
+    # 2. Hindi query: "वारंगल मंडी में कपास का भाव क्या है?"
+    r_hi = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "वारंगल मंडी में कपास का भाव क्या है?", "language_code": "hi", "input_mode": "voice"},
+    )
+    assert r_hi.status_code == 200
+    d_hi = r_hi.json()
+    assert d_hi["language_code"] == "hi"
+    assert d_hi["bcp47_locale"] == "hi-IN"
+    assert d_hi["intent"] == "market_price"
+
+    # 3. English query: "What is the cotton price in Warangal market?"
+    r_en = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "What is the cotton price in Warangal market?", "language_code": "en", "input_mode": "voice"},
+    )
+    assert r_en.status_code == 200
+    d_en = r_en.json()
+    assert d_en["language_code"] == "en"
+    assert d_en["intent"] == "market_price"
+    assert d_en["data_classification"] != "DEMONSTRATION DATA"
+
+    # 4. Invalid or unclear speech
+    r_unclear = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "???", "language_code": "te", "input_mode": "voice"},
+    )
+    assert r_unclear.status_code == 200
+    assert r_unclear.json()["intent"] == "unclear_input"
+
+    # 5. Unknown market or crop
+    r_unknown = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "What is the price of dragonfruit in Atlantis market?", "language_code": "en", "input_mode": "voice"},
+    )
+    assert r_unknown.status_code == 200
+    d_unk = r_unknown.json()
+    assert d_unk["intent"] == "market_price"
+    assert d_unk["data_classification"] == "UNAVAILABLE"
+    assert d_unk["mandi_results"] == []
+
+    # 6. Government API unavailable (simulated upstream failure)
+    from app.services.mandi.cache import get_mandi_service
+
+    async def fail_fetch(*args, **kwargs):
+        raise RuntimeError("Simulated AGMARKNET outage")
+
+    monkeypatch.setattr(get_mandi_service(), "fetch_prices", fail_fetch)
+    r_outage = client.post(
+        "/api/v1/assistant/ask",
+        json={"question": "What is the cotton price in Warangal market?", "language_code": "en", "input_mode": "voice"},
+    )
+    assert r_outage.status_code == 200
+    d_out = r_outage.json()
+    assert d_out["data_classification"] == "UNAVAILABLE"
+    assert "never invent" in d_out["answer_text"].lower() or "could not find" in d_out["answer_text"].lower()
+
+

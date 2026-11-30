@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import time
+from typing import Any
 import uuid
 
 import httpx
@@ -91,10 +92,12 @@ app.add_middleware(
 )
 
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+_readiness_weather_cache: dict[str, Any] = {"status": "unknown", "checked_at": 0.0}
 
 
 def reset_rate_limiter() -> None:
     _rate_buckets.clear()
+    _readiness_weather_cache["checked_at"] = 0.0
 
 
 @app.middleware("http")
@@ -184,18 +187,24 @@ async def readiness_check():
     active_ai = ConfigurableAIProvider()._active_text_provider()
     ai_status = "fallback_rule_based" if active_ai == "rule_based" else f"configured:{active_ai}"
 
-    weather_status = "unreachable"
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            r = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={"latitude": 20.59, "longitude": 78.96, "current": "temperature_2m"},
-            )
-            if r.status_code == 200:
-                weather_status = "reachable"
-    except Exception as exc:
-        logger.warning("Readiness weather probe failed: %s", exc)
+    now_mono = time.monotonic()
+    if (now_mono - float(_readiness_weather_cache["checked_at"])) < 30.0:
+        weather_status = str(_readiness_weather_cache["status"])
+    else:
         weather_status = "unreachable"
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                r = await client.get(
+                    "https://api.open-meteo.com/v1/forecast",
+                    params={"latitude": 20.59, "longitude": 78.96, "current": "temperature_2m"},
+                )
+                if r.status_code == 200:
+                    weather_status = "reachable"
+        except Exception as exc:
+            logger.warning("Readiness weather probe failed: %s", exc)
+            weather_status = "unreachable"
+        _readiness_weather_cache["status"] = weather_status
+        _readiness_weather_cache["checked_at"] = now_mono
 
     market_status = (
         "live_agmarknet"

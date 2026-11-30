@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
@@ -23,7 +23,7 @@ import { localDb } from "@/lib/indexed-db";
 import type { CropDoctorResponse, MandiPriceResponse, UserAlertItem, WeatherResponse } from "@/lib/types";
 
 export default function HomePage() {
-  const { prefs, connectionState, showToast } = useAgri();
+  const { prefs, connectionState, showToast, updatePrefsLocal } = useAgri();
   const copy = getUiCopy(prefs.preferredLanguage);
   const langSpec = findLanguageSpec(prefs.preferredLanguage);
 
@@ -32,8 +32,17 @@ export default function HomePage() {
   const [alerts, setAlerts] = useState<UserAlertItem[]>([]);
   const [recentScans, setRecentScans] = useState<CropDoctorResponse[]>([]);
   const [loading, setLoading] = useState(true);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadDashboard = useCallback(async () => {
+    if (!mountedRef.current) return;
     setLoading(true);
     try {
       const [cachedW, cachedA, scans] = await Promise.all([
@@ -41,6 +50,7 @@ export default function HomePage() {
         localDb.getAlerts(),
         localDb.getCropAnalyses(),
       ]);
+      if (!mountedRef.current) return;
       if (cachedW) setWeather({ data: cachedW.payload, fromCache: true });
       if (cachedA.length > 0) setAlerts(cachedA);
       setRecentScans(scans.slice(0, 3));
@@ -48,8 +58,10 @@ export default function HomePage() {
       if (prefs.latitude != null && prefs.longitude != null) {
         try {
           const wRes = await agriApi.getWeather(prefs.latitude, prefs.longitude, prefs.district || undefined);
+          if (!mountedRef.current) return;
           setWeather({ data: wRes.data, fromCache: wRes.fromCache });
           const aRes = await agriApi.syncAlerts(prefs.latitude, prefs.longitude, prefs.district || "My Farm");
+          if (!mountedRef.current) return;
           setAlerts(aRes.data);
         } catch {
           // Keep cached weather/alerts if unavailable
@@ -61,12 +73,15 @@ export default function HomePage() {
           commodity: prefs.primaryCrop || undefined,
           state: prefs.state || undefined,
         });
+        if (!mountedRef.current) return;
         setMandi({ data: mRes.data, fromCache: mRes.fromCache });
       } catch {
         // Keep unavailable cleanly
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && typeof window !== "undefined") {
+        setLoading(false);
+      }
     }
   }, [prefs.district, prefs.latitude, prefs.longitude, prefs.primaryCrop, prefs.state]);
 
@@ -91,21 +106,21 @@ export default function HomePage() {
     <div className="space-y-4">
       {connectionState === "OFFLINE" && <StatusNotice text={copy.offlineBanner} tone="warning" />}
 
-      {/* Native Hero Card + Prominent Mic Shortcut */}
+      {/* Voice-First Hero Card + 1-Tap Language Selection & Mic Launch */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-900 via-emerald-800 to-green-700 p-5 text-white shadow-md">
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-xs font-medium text-emerald-100">
-              {langSpec.nativeName} • {prefs.fullName || "Guest Farmer"} • {prefs.district || "Location unset"}
+              {langSpec.nativeName} • {prefs.fullName || "Guest Farmer"} • {prefs.district || "Speak in your language"}
             </p>
             <h1 className="mt-1.5 text-xl font-bold leading-snug">{copy.homeGreeting}</h1>
-            <Link
-              href="/profile"
-              className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold hover:bg-white/25"
-            >
-              <TrendingUp className="h-3.5 w-3.5 text-amber-300" />
-              <span>{prefs.primaryCrop ? `Primary Crop: ${prefs.primaryCrop}` : "Set Crop & Location in Profile"}</span>
-            </Link>
+            <p className="mt-1 text-xs text-emerald-100/90">
+              {prefs.preferredLanguage === "te"
+                ? "తెలుగు, హిందీ లేదా ఇంగ్లీష్‌లో మాట్లాడి మండి ధరలు, పంట సలహా పొందండి."
+                : prefs.preferredLanguage === "hi"
+                  ? "तेलुगु, हिंदी या अंग्रेजी में बोलकर मंडी भाव और खेती सलाह पाएं।"
+                  : "Speak naturally in Telugu, Hindi, or English for live mandi rates & crop guidance."}
+            </p>
           </div>
           <button
             type="button"
@@ -120,15 +135,78 @@ export default function HomePage() {
           </button>
         </div>
 
-        <div className="mt-4 flex items-center justify-center">
+        {/* 1-Tap Language Selector Pills (Step 2) */}
+        <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Quick language selection">
+          {[
+            { code: "te", label: "తెలుగు" },
+            { code: "hi", label: "हिन्दी" },
+            { code: "en", label: "English" },
+          ].map((l) => {
+            const active = prefs.preferredLanguage === l.code;
+            return (
+              <button
+                key={l.code}
+                type="button"
+                onClick={() =>
+                  void updatePrefsLocal({
+                    preferredLanguage: l.code,
+                    autoDetectLanguage: false,
+                    onboardingCompleted: true,
+                    voiceId:
+                      l.code === "te"
+                        ? "vani_warm_te"
+                        : l.code === "hi"
+                          ? "ananya_hi"
+                          : "kavya_clear_en",
+                  })
+                }
+                className={`min-h-[38px] rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                  active
+                    ? "bg-amber-400 text-emerald-950 shadow-sm"
+                    : "bg-white/15 text-white hover:bg-white/25"
+                }`}
+              >
+                {l.label}
+              </button>
+            );
+          })}
+          <Link
+            href="/profile"
+            className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
+          >
+            <TrendingUp className="h-3.5 w-3.5 text-amber-300" />
+            <span>{prefs.primaryCrop ? `Primary Crop: ${prefs.primaryCrop}` : "Set Crop & Location in Profile"}</span>
+          </Link>
+        </div>
+
+        <div className="mt-4 flex flex-col items-center justify-center gap-2.5">
           <Link
             href="/assistant"
-            className="group relative flex items-center gap-3 rounded-full bg-white px-6 py-3 text-sm font-bold text-emerald-950 shadow-lg transition active:scale-95"
+            className="group relative flex w-full max-w-sm items-center justify-center gap-3 rounded-full bg-white px-6 py-3.5 text-base font-bold text-emerald-950 shadow-lg transition hover:brightness-105 active:scale-95"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-800 text-white">
-              <Mic className="h-4 w-4" />
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-800 text-white shadow">
+              <Mic className="h-5 w-5" />
             </span>
             <span>{copy.tapAndSpeak}</span>
+          </Link>
+
+          <Link
+            href={`/assistant?question=${encodeURIComponent(
+              prefs.preferredLanguage === "hi"
+                ? "वारंगल मंडी में कपास का भाव क्या है?"
+                : prefs.preferredLanguage === "en"
+                  ? "What is the cotton price in Warangal market?"
+                  : "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?"
+            )}`}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-emerald-50 hover:bg-white/20"
+          >
+            <span>
+              {prefs.preferredLanguage === "hi"
+                ? 'आजमाएं: "वारंगल मंडी में कपास का भाव क्या है?"'
+                : prefs.preferredLanguage === "en"
+                  ? 'Try: "What is the cotton price in Warangal market?"'
+                  : 'అడగండి: "వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?"'}
+            </span>
           </Link>
         </div>
       </div>

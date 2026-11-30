@@ -6,28 +6,24 @@ AgriVoice AI is a multilingual, voice-first **Android application and installabl
 
 ---
 
-## 📱 Application Preview
+## 📱 Application Preview (Verified Live Web PWA + FastAPI Screenshots)
 
-> **Screenshot Capture Pending (`0` screenshots attached yet):** No physical Android handset or AVD emulator was connected during repository publication, so no screenshots were faked or mocked. The [`docs/screenshots/`](docs/screenshots/README.md) folder and step-by-step Samsung ADB capture guide are ready to populate the gallery below.
+Every screenshot below was captured directly from the running **Next.js 15 PWA + FastAPI** backend (no mockups or fabricated screens).
 
-| Screen | Android Screen File | Target Screenshot File | Status |
+| Voice-First Home (Mobile 390px) | Telugu Mandi Voice Reply (Mobile 390px) | Structured Price Card (Desktop) |
+|---|---|---|
+| ![Voice-First Home Mobile](submission/screenshots/01_home_voice_first_mobile.png) | ![Telugu Mandi Voice Reply](submission/screenshots/03_assistant_telugu_mandi_mobile.png) | ![Structured Price Card Desktop](submission/screenshots/04_assistant_mandi_desktop.png) |
+
+| AGMARKNET Live Mandi Explorer | Crop Doctor ONNX WASM | Weather & FAO-56 ET0 | Diagnostics Live Monitor |
 |---|---|---|---|
-| Splash | `SplashScreen.kt` | `docs/screenshots/01-splash.png` | Awaiting physical device capture |
-| Onboarding | `OnboardingScreen.kt` | `docs/screenshots/02-onboarding.png` | Awaiting physical device capture |
-| Language Selection | `LanguageSelectionScreen.kt` | `docs/screenshots/03-language-selection.png` | Awaiting physical device capture |
-| Login / Email OTP | `EmailOtpLoginScreen.kt` / `ProfileSettingsScreen.kt` | `docs/screenshots/04-login.png` | Awaiting physical device capture |
-| Home Dashboard | `HomeDashboardScreen.kt` | `docs/screenshots/05-home-dashboard.png` | Awaiting physical device capture |
-| Voice Assistant | `VoiceAssistantScreen.kt` | `docs/screenshots/06-voice-assistant.png` | Awaiting physical device capture |
-| Crop Doctor | `CropDoctorScreen.kt` | `docs/screenshots/07-crop-doctor.png` | Awaiting physical device capture |
-| Weather Dashboard | `WeatherDashboardScreen.kt` | `docs/screenshots/08-weather.png` | Awaiting physical device capture |
-| Mandi Prices | `MandiPricesScreen.kt` | `docs/screenshots/09-mandi-prices.png` | Awaiting physical device capture |
-| Irrigation Advisor | `IrrigationAdvisorScreen.kt` | `docs/screenshots/10-irrigation-advisor.png` | Awaiting physical device capture |
-| Farming Knowledge | `FarmingKnowledgeScreen.kt` | `docs/screenshots/11-farming-knowledge.png` | Awaiting physical device capture |
-| Government Schemes | `GovernmentSchemesScreen.kt` | `docs/screenshots/12-government-schemes.png` | Awaiting physical device capture |
-| Profile & Settings | `ProfileSettingsScreen.kt` | `docs/screenshots/13-profile-settings.png` | Awaiting physical device capture |
-| Diagnostics | `DiagnosticsScreen.kt` | `docs/screenshots/14-diagnostics.png` | Awaiting physical device capture |
+| ![Mandi Prices](submission/screenshots/05_mandi_live_prices.png) | ![Crop Doctor ONNX](submission/screenshots/06_crop_doctor_onnx.png) | ![Weather](submission/screenshots/07_weather_intelligence.png) | ![Diagnostics](submission/screenshots/08_diagnostics_live_monitor.png) |
 
-See [docs/screenshots/README.md](docs/screenshots/README.md) for the exact ADB commands to capture and commit screenshots from a Samsung Android phone.
+> **Android Physical Device Screenshots Pending:** No physical Android handset or AVD emulator was connected via `adb`, so Android physical screenshots remain uncaptured and are not fabricated. The Android project builds cleanly (`lintDebug`, `testDebugUnitTest`, `assembleDebug`) and preserves all 14 Compose screens; see [`docs/screenshots/README.md`](docs/screenshots/README.md) for ADB capture steps.
+
+### 🏆 Hackathon Submission Deliverables (`LIVELIHOODS AND SMALL BUSINESS`)
+- **Pitch Deck:** [`submission/AgriVoice_AI_Pitch_Deck.pptx`](submission/AgriVoice_AI_Pitch_Deck.pptx) & [`submission/AgriVoice_AI_Pitch_Deck.pdf`](submission/AgriVoice_AI_Pitch_Deck.pdf) (10 slides)
+- **3-Minute Demo Kit:** [`submission/demo/AgriVoice_AI_Demo_Script.md`](submission/demo/AgriVoice_AI_Demo_Script.md), [`AgriVoice_AI_Recording_Checklist.md`](submission/demo/AgriVoice_AI_Recording_Checklist.md), [`AgriVoice_AI_Scene_Plan.md`](submission/demo/AgriVoice_AI_Scene_Plan.md)
+- **Verification & Submission Docs:** [`submission/FINAL_VERIFICATION_REPORT.md`](submission/FINAL_VERIFICATION_REPORT.md), [`submission/README_SUBMISSION.md`](submission/README_SUBMISSION.md), [`submission/LIVE_DEMO_LINK.md`](submission/LIVE_DEMO_LINK.md)
 
 ---
 
@@ -42,13 +38,27 @@ Indian farmers frequently encounter practical barriers when seeking timely agric
 
 ---
 
-## 💡 Our Solution
+## 💡 Our Solution & Core Voice-First Journey
 
-AgriVoice AI combines an offline-capable Jetpack Compose Android app with a stateless, modular FastAPI backend:
-- Farmers speak naturally using **Android `SpeechRecognizer`** (with audio-clip fallback recording via `AudioClipRecorder` and text input fallback) and listen to spoken guidance via **Android `TextToSpeech`**.
+AgriVoice AI combines a **mobile-first Next.js 15 PWA** (primary demonstration platform — zero-install voice interaction in any desktop/mobile browser) and a **native Jetpack Compose Android app** backed by a stateless, modular FastAPI server:
+
+### End-to-End 10-Step Farmer Voice Journey
+1. **Open Voice-First Home:** Farmers land directly on a large tap-to-speak **Vani Voice Orb** with zero mandatory login.
+2. **Select Language in 1 Tap:** Choose **తెలుగు (Telugu)**, **हिन्दी (Hindi)**, or **English** directly from hero/assistant pills (or let `Auto Detect` classify code-switched Tenglish/Hinglish).
+3. **Tap Mic & Speak Naturally:** e.g., *"వరంగల్ మార్కెట్లో పత్తి ధర ఎంత?"* ("What is the cotton price in Warangal market?").
+4. **Speech Capture (STT):** Browser Web Speech API (and Android `SpeechRecognizer` + `AudioClipRecorder` fallback) transcribes speech cleanly, with clear feedback on mic denial, no-speech, or unsupported browsers.
+5. **Multilingual Entity & Intent NLU:** Extracts crop (`Cotton` from `పత్తి` / `कपास` / `patti`), market (`Warangal`), state (`Telangana`), and `market_price` intent without substring false positives.
+6. **Genuine AGMARKNET Lookup:** Queries `api.data.gov.in` official OGD feeds with fast-fail 429/timeout handling and strict DB cache fallback (`sqlite` / `mysql` validated `min <= modal <= max`).
+7. **Structured Mandi Price Card:** Renders **Crop**, **Market**, **Min / Modal / Max Price (₹/Quintal)**, **Data Date**, **Source**, and honest status badge (`LIVE OFFICIAL DATA`, `PUBLIC DATA`, `CACHED`, `HISTORICAL`, or `UNAVAILABLE`), plus explicit regional fallback notices when an exact mandi has no arrivals.
+8. **Natural Regional Response:** Generates clear agronomy/market guidance in Telugu, Hindi, or English grounded strictly in fetched or cached records (never fabricates prices).
+9. **Spoken Text-to-Speech (TTS):** Reads the answer aloud via Web `SpeechSynthesis` / Android `TextToSpeech` (with optional server Sarvam/OpenAI TTS) and supports instant voice barge-in.
+10. **Continuous Follow-Ups & Edge-Case Safety:** Supports follow-up questions across crops, weather, and leaf symptoms, and handles offline mode (IndexedDB / Room `CACHED` lookup), unclear speech (`"???"`), unknown crops/markets, and API outages honestly.
+
+![Core Voice-First Farmer Journey](submission/architecture/voice_first_journey.png)
+
 - **Device GPS + Open-Meteo** provides real coordinate-based forecasts (`apparent_temperature`, cardinal wind direction, 12-hour forecast, 5-day forecast) and Open-Meteo village/town/PIN search without hardcoded default locations.
-- **Room local cache + WorkManager (`SyncWorker`)** keeps conversations, weather, mandi lookups, farming knowledge, and schemes usable offline and replays queued updates on reconnection.
-- **Zero-paid-API-key architecture:** Mandi prices connect directly to Government of India OGD (`data.gov.in`) public datasets without mandatory paid keys, weather uses keyless Open-Meteo APIs, and Crop Doctor runs an open-licensed `MobileNetV3-Small` ONNX model (`5.94 MB`, `35` classes across `15` crops) natively offline on Android (`onnxruntime-android`) and on the backend (`onnxruntime`). Optional paid keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, `RESEND_API_KEY`) only enhance assistant Q&A / email OTP when provided; every fallback is explicitly flagged rather than pretending live external AI.
+- **IndexedDB + `/sw.js` (Web PWA)** and **Room local cache + WorkManager `SyncWorker` (Android)** keep conversations, weather, mandi lookups, farming knowledge, and schemes usable offline.
+- **Zero-paid-API-key architecture:** Mandi prices connect directly to Government of India OGD (`data.gov.in`) public datasets without mandatory paid keys, weather uses keyless Open-Meteo APIs, and Crop Doctor runs an open-licensed `MobileNetV3-Small` ONNX model (`5.94 MB`, `35` classes across `15` crops) both in-browser (`onnxruntime-web` WASM) and on Android (`onnxruntime-android`) / FastAPI (`onnxruntime`). Optional paid keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `SARVAM_API_KEY`, `RESEND_API_KEY`) only enhance assistant Q&A / email OTP when provided; every fallback is explicitly flagged.
 
 ---
 
@@ -87,16 +97,19 @@ AgriVoice AI combines an offline-capable Jetpack Compose Android app with a stat
 
 ## 🏗️ System Architecture
 
+![AgriVoice AI End-to-End System Architecture](submission/architecture/system_architecture.png)
+
 ```mermaid
 flowchart LR
-    Farmer(["Farmer (Voice / Camera / Touch)"]) --> Android["Android App<br/>Kotlin + Jetpack Compose + Room + WorkManager"]
-    Android -->|"GPS / Geocoder + SpeechRecognizer / TTS"| DeviceHW["Device Hardware Services"]
+    Farmer(["Farmer (Voice / Camera / Touch)"]) --> Web["Web PWA (Primary Demo)<br/>Next.js 15 + IndexedDB + ONNX WASM"]
+    Farmer --> Android["Native Android App<br/>Kotlin + Jetpack Compose + Room"]
+    Web -->|"Web Speech API / HTTPS REST + SSE"| FastAPI
     Android -->|"HTTPS REST + Multipart + JWT Bearer"| Nginx["Nginx TLS Reverse Proxy"]
-    Nginx --> FastAPI["FastAPI Backend (/api/v1)<br/>Rate Limit + Auth + Services"]
+    Nginx --> FastAPI["FastAPI Backend (/api/v1)<br/>Rate Limit + Auth + NLU + Services"]
     FastAPI --> DB[("MySQL 8.0 (Production)<br/>SQLite (Local Dev Fallback)")]
     FastAPI --> OpenMeteo["Open-Meteo Live Weather & Geocoding"]
+    FastAPI -.->|"Public OGD / Optional Key"| Mandi["AGMARKNET (data.gov.in)"]
     FastAPI -.->|"Optional Env Keys"| AI["Gemini / OpenAI / Sarvam AI"]
-    FastAPI -.->|"Optional Env Key"| Mandi["Agmarknet (data.gov.in)"]
     FastAPI -.->|"Optional Env Key"| Resend["Resend Email API"]
 ```
 
@@ -116,19 +129,20 @@ AgriVoice-AI/
 ├── backend/                     # Python FastAPI REST backend
 │   ├── app/                     # Routers (/api/v1/*), Mandi adapters, services, SQLAlchemy models, migrations
 │   ├── ml/                      # Public dataset pipeline, MobileNetV3 training, ONNX export, evaluation, model card
-│   ├── tests/                   # 36 pytest tests (SQLite & MySQL 8.0 compatible)
+│   ├── tests/                   # 46 pytest tests (SQLite & MySQL 8.0 compatible)
 │   ├── schema.sql               # MySQL 8.0 utf8mb4 DDL (12 tables)
 │   ├── requirements.txt         # Backend Python dependencies
 │   └── .env.example             # Safe backend environment template
-├── web/                         # Mobile-first Next.js 15 TypeScript + Tailwind PWA
-│   ├── src/app/                 # 10 App Router screens (Home, Assistant, Crop Doctor, Mandi, Weather, Irrigation, Knowledge, Schemes, Profile, Offline)
+├── web/                         # Mobile-first Next.js 15 TypeScript + Tailwind PWA (Primary Hackathon Demo)
+│   ├── src/app/                 # 11 App Router screens (Home, Assistant, Crop Doctor, Mandi, Weather, Irrigation, Knowledge, Schemes, Diagnostics, Profile, Offline)
 │   ├── src/lib/                 # IndexedDB persistence, API client, ONNX WASM engine, offline agronomy, Speech wrapper
 │   ├── public/                  # manifest.webmanifest, sw.js service worker, SVG icons, synced ONNX model
-│   └── tests/                   # Vitest unit/component tests + Playwright Chromium E2E suite
+│   └── tests/                   # 10 Vitest unit/component tests + 8 Playwright Chromium E2E tests
 ├── deploy/                      # Production Docker Compose stack, Dockerfile.web, Nginx TLS, backups, health monitor
 ├── docs/                        # Architecture, API, config docs, screenshot guide, technical reports
 │   ├── reports/                 # Audit, compatibility, MySQL, reliability & readiness reports
-│   └── screenshots/             # Real-device screenshots directory + Samsung capture guide
+│   └── screenshots/             # Physical Android screenshot directory + ADB capture guide
+├── submission/                  # Complete Hackathon submission package (Pitch Deck, Demo kit, Screenshots, Logs, Reports)
 ├── .env.example                 # Root environment variable template
 ├── .gitignore                   # Excludes .env, keystores, builds, caches, DBs, uploads, dist/
 ├── start_backend.bat / .ps1     # Local FastAPI launch helpers
@@ -212,20 +226,16 @@ Never commit `.env` files, API keys, or `.jks`/`.keystore` files.
 
 | Suite / Check | Environment Tested | Result |
 |---|---|---|
-| **Backend Static Analysis (`ruff`)** | `backend/app` + `backend/ml/*` (`E,F,W`, ignore `E501`) | **PASSED** (`All checks passed!`) |
-| **Backend Pytest (SQLite)** | `backend/tests/` (`pytest -v`) | **PASSED** (`36 passed`, 1 Starlette deprecation warning) |
-| **Backend Integration + Restart Persistence (Real MySQL `8.0.46`)** | `mysqld.exe 8.0.46`, `schema.sql` 12 tables, `pytest -v`, Uvicorn restart test | **PASSED** (`36 passed`; registration, profile & Telugu history persisted across process restart; delete verified `0` rows remaining) |
-| **Zero-Key Live Public APIs (AGMARKNET + Open-Meteo)** | FastAPI `TestClient` -> `data.gov.in` public resource `9ef84268-...`, Open-Meteo | **PASSED** (`200 OK` live Cotton & Paddy comparison `LIVE OFFICIAL DATA`, live `26.7°C` Weather, `/crop-doctor/health` `local_onnx_ready=true`) |
-| **ML Evaluation (Held-Out Field Test Set)** | `evaluate_model.py` on `329` unseen images (`plantdoc`, `chilli_leaf`, `rice_leaf`) | **VERIFIED** (`63.53%` Top-1 Accuracy, `58.99%` Macro-F1, `85.00%` Chilli subset, `13.41 ms` CPU latency, `3/3` OOD dark/blank rejection) |
-| **Android Lint (`lintDebug`, `lintVitalRelease`)** | Gradle `8.9`, JDK `21` | **PASSED** (`BUILD SUCCESSFUL`, `lint-results-debug.xml`: `0` errors, `69` warnings) |
-| **Android JVM Unit Tests** | `testDebugUnitTest` across 9 test suites | **PASSED** (`28 passed, 0 failed, 0 skipped`) |
-| **ONNX Android vs Backend Parity** | `crop_doctor_model.onnx` vs `crop_doctor_mobilenetv3.onnx` (`real_e2e_verify.py`) | **PASSED** (`3/3` samples across `chilli_leaf`, `rice_leaf`, `plantdoc`; `max_logit_diff=0.0`) |
-| **Android Signed APK & AAB Builds** | `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `bundleRelease` | **PASSED** (`assembleRelease` blocks placeholder/missing `AGRIVOICE_PROD_BASE_URL` unless explicitly opted into local signing verification; `apksigner verify` & `jarsigner -verify` clean; bundles `crop_doctor_model.onnx` + `onnxruntime-android`) |
-| **Web TypeScript + ESLint + Vitest + Next Build** | `web/` (`tsc --noEmit`, `eslint --max-warnings=0`, `vitest`, `next build`) | **PASSED** (`0` TS errors, `0` ESLint warnings, `5/5` unit/component tests, `13/13` static pages built) |
-| **Web Playwright E2E Suite** | Real Chromium (`360px`–`1920px`) vs live `uvicorn` + production `next start` | **PASSED** (`6/6` E2E tests in `28.5s`: PWA/SW, 54 viewport overflow checks, Assistant Q&A reload/clear, Browser ONNX WASM + OOD rejection, Mandi/Weather/Irrigation/Knowledge/Schemes, Dark theme, `/health/ready`, offline simulation) |
-| **Physical Device / Emulator UI Tests** | `MainActivitySmokeTest`, GPS, Mic STT, Speaker TTS, CameraX, Airplane-Mode Sync | **NOT EXECUTED** (`adb devices` = 0, no AVD images installed locally; see [`REAL_DEVICE_TESTING_CHECKLIST.md`](docs/reports/REAL_DEVICE_TESTING_CHECKLIST.md)) |
+| **Backend Static Analysis (`ruff`)** | `backend/app` (`E,F,W`, ignore `E501`) — [`backend_ruff.txt`](submission/test-results/backend_ruff.txt) | **PASSED** (`All checks passed!`) |
+| **Backend Pytest (SQLite)** | `backend/tests/` (`python -m pytest -v`) — [`backend_pytest.txt`](submission/test-results/backend_pytest.txt) | **PASSED** (`46 passed, 1 warning in 44.16s` — includes auth, mandi adapters, 7-case voice/edge-case journey, weather, ONNX, RAG) |
+| **Web TypeScript + ESLint + Vitest** | `web/` (`tsc --noEmit`, `eslint --max-warnings=0`, `vitest run`) | **PASSED** (`0` TS errors, `0` ESLint warnings, **`10/10` Vitest tests passed** across 3 files) |
+| **Web Next.js Production Build** | `web/` (`npm run build`) — [`web_build.txt`](submission/test-results/web_build.txt) | **PASSED** (`14/14` static App Router pages compiled cleanly) |
+| **Web Playwright E2E Suite** | Real Chromium (`360px`–`1920px`) vs live `uvicorn` + `next start` — [`web_playwright.txt`](submission/test-results/web_playwright.txt) | **PASSED** (**`8/8` E2E tests in `42.7s`**: PWA/SW, viewport overflow, Q&A reload/clear, Browser ONNX WASM + OOD rejection, Mandi/Weather/Irrigation/Knowledge/Schemes, DB Save & Offline, Vani Orb, Telugu/Hindi/English Mandi Journey + Edge Cases) |
+| **Android Gradle Build, Lint & Unit Tests** | JDK `21`, `.\gradlew.bat lintDebug testDebugUnitTest assembleDebug` — [`android_gradle.txt`](submission/test-results/android_gradle.txt) | **PASSED** (`BUILD SUCCESSFUL in 56s`, `app-debug.apk` built cleanly) |
+| **Prior Verified: MySQL `8.0.46`, Live ONNX Eval & Signed Release** | Real MySQL `8.0.46` restart test, `evaluate_model.py` (`329` images -> `63.53%` Top-1, `13.41 ms` CPU), `assembleRelease` | Recorded from prior verification cycle (`docs/REAL_WORLD_VERIFICATION_REPORT.md`); not re-run in this hackathon cycle |
+| **Physical Device / Public Hosting / Video Upload** | Android `adb` instrumentation (`0` devices), Cloud VPS/PaaS deploy, YouTube upload | **BLOCKED / NOT EXECUTED** (no physical handset/`adb`, no cloud hosting credentials or `docker` CLI, no YouTube upload auth) |
 
-Detailed audit findings, verification outputs, APK/AAB SHA-256 checksums, and checklists live in [docs/APP_FAILURE_AUDIT.md](docs/APP_FAILURE_AUDIT.md), [docs/REAL_WORLD_VERIFICATION_REPORT.md](docs/REAL_WORLD_VERIFICATION_REPORT.md), and [`docs/reports/`](docs/reports/).
+Detailed test transcripts and audit reports live in [`submission/FINAL_VERIFICATION_REPORT.md`](submission/FINAL_VERIFICATION_REPORT.md), [`submission/test-results/`](submission/test-results/), [docs/APP_FAILURE_AUDIT.md](docs/APP_FAILURE_AUDIT.md), and [docs/REAL_WORLD_VERIFICATION_REPORT.md](docs/REAL_WORLD_VERIFICATION_REPORT.md).
 
 ---
 

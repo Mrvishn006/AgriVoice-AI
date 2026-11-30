@@ -96,6 +96,17 @@ export interface UserPrefsSnapshot {
   themeMode: "system" | "light" | "dark";
 }
 
+export interface AssistantMandiMeta {
+  requested_commodity?: string | null;
+  requested_market?: string | null;
+  requested_state?: string | null;
+  match_scope?: string;
+  status?: string;
+  data_source?: string;
+  notice?: string;
+  last_updated?: string;
+}
+
 export interface AssistantAskResponse {
   session_id: string;
   language_code: string;
@@ -110,6 +121,8 @@ export interface AssistantAskResponse {
   provider_used: string;
   data_classification?: string;
   sources?: string[];
+  mandi_results?: MandiPriceItem[];
+  mandi_meta?: AssistantMandiMeta | null;
   is_live_ai: boolean;
   created_at: string;
 }
@@ -161,6 +174,9 @@ export interface ConversationMessageItem {
   intent?: string | null;
   follow_up_questions: string[];
   confidence_note?: string | null;
+  data_classification?: string | null;
+  mandi_results?: MandiPriceItem[];
+  mandi_meta?: AssistantMandiMeta | null;
   created_at: string;
   pending_sync?: boolean;
 }

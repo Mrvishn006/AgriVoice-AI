@@ -305,6 +305,10 @@ class MandiService:
                 auth_err_notice = "Agmarknet API rejected DATA_GOV_API_KEY (HTTP 401/403). Verify key at data.gov.in."
                 last_err = f"{res.adapter_name}: {res.error}"
                 break
+            if res.error and ("429" in res.error or "timed out" in res.error.lower() or "timeout" in res.error.lower()) and adapter is self.daily_json:
+                # Same data.gov.in host shares rate limit / timeout across JSON/CSV adapters
+                last_err = f"{res.adapter_name}: {res.error}"
+                break
             if res.error:
                 last_err = f"{res.adapter_name}: {res.error}"
             elif res.status != MandiStatus.UNAVAILABLE:

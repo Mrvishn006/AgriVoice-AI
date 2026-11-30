@@ -43,9 +43,14 @@ export function parseMandiVoiceQuery(spoken: string): MandiVoiceQuery {
     ["Indore", ["indore", "इंदौर"]],
   ];
 
-  const commodity = commodities.find(([, keys]) => keys.some((k) => q.includes(k)))?.[0];
-  let state = states.find(([, keys]) => keys.some((k) => q.includes(k)))?.[0];
-  const market = markets.find(([, keys]) => keys.some((k) => q.includes(k)))?.[0];
+  const containsTerm = (text: string, term: string) =>
+    /^[\x00-\x7F]+$/.test(term)
+      ? new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)
+      : text.includes(term);
+
+  const commodity = commodities.find(([, keys]) => keys.some((k) => containsTerm(q, k)))?.[0];
+  let state = states.find(([, keys]) => keys.some((k) => containsTerm(q, k)))?.[0];
+  const market = markets.find(([, keys]) => keys.some((k) => containsTerm(q, k)))?.[0];
 
   if (!state && market && ["Warangal", "Khammam", "Nizamabad", "Karimnagar"].includes(market)) {
     state = "Telangana";
